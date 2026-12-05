@@ -54,7 +54,36 @@ if (fs.existsSync(colorsPath)) {
   fs.writeFileSync(colorsPath, colors);
 }
 
-// 4. Permissions de localisation (bouton « Voitures près de moi »).
+// 4. Version de l'APK alignée sur package.json.
+const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf-8'));
+const appGradlePath = path.join(root, 'android', 'app', 'build.gradle');
+let appGradle = fs.readFileSync(appGradlePath, 'utf-8');
+appGradle = appGradle.replace(/versionName "[^"]*"/, 'versionName "' + pkg.version + '"');
+const versionParts = pkg.version.split('.').map(Number);
+const versionCode = versionParts[0] * 10000 + (versionParts[1] || 0) * 100 + (versionParts[2] || 0);
+appGradle = appGradle.replace(/versionCode \d+/, 'versionCode ' + versionCode);
+if (!appGradle.includes('signingConfigs')) {
+  const signing = "    signingConfigs {\n" +
+    "        release {\n" +
+    "            def propsFile = rootProject.file('keystore.properties')\n" +
+    "            if (propsFile.exists()) {\n" +
+    "                def props = new Properties()\n" +
+    "                props.load(new FileInputStream(propsFile))\n" +
+    "                storeFile file(props['storeFile'])\n" +
+    "                storePassword props['storePassword']\n" +
+    "                keyAlias props['keyAlias']\n" +
+    "                keyPassword props['keyPassword']\n" +
+    "            }\n" +
+    "        }\n" +
+    "    }\n";
+  appGradle = appGradle.replace('    buildTypes {', signing + '    buildTypes {');
+}
+if (!appGradle.includes('signingConfig signingConfigs.release')) {
+  appGradle = appGradle.replace('minifyEnabled false', 'signingConfig signingConfigs.release\n            minifyEnabled false');
+}
+fs.writeFileSync(appGradlePath, appGradle);
+
+// 5. Permissions de localisation (bouton « Voitures près de moi »).
 const manifestPath = path.join(root, 'android', 'app', 'src', 'main', 'AndroidManifest.xml');
 let manifest = fs.readFileSync(manifestPath, 'utf-8');
 if (!manifest.includes('ACCESS_FINE_LOCATION')) {

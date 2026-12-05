@@ -1,0 +1,90 @@
+name: Construire l'IPA iOS
+
+# À ajouter par Shahid dans .github/workflows/ios.yml
+# (l'application GitHub de Muse ne peut pas écrire les fichiers workflow).
+# Secrets GitHub à créer pour l'IPA signé App Store :
+#   APPLE_CERTIFICATE_BASE64, APPLE_CERTIFICATE_PASSWORD,
+#   APPLE_PROVISIONING_PROFILE_BASE64, APPLE_TEAM_ID
+# Sans ces secrets, le workflow prouve seulement que l'app compile (simulateur).
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'android/**'
+      - 'index.html'
+      - 'styles.css'
+      - 'app.js'
+      - 'manifest.json'
+      - 'sw.js'
+      - 'privacy.html'
+      - 'assets/**'
+      - '.github/workflows/ios.yml'
+  workflow_dispatch:
+
+jobs:
+  ios:
+    runs-on: macos-14
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: android/package-lock.json
+      - name: Installer les dépendances
+        run: npm ci
+      - name: Synchroniser le web et générer le projet iOS
+        run: |
+          bash scripts/sync-www.sh
+          if [ ! -d ios ]; then npx cap add ios; fi
+          node scripts/customize-ios.js
+          npx cap sync ios
+      - name: CocoaPods
+        run: cd ios/App && pod install
+      - name: Compiler (simulateur, preuve)
+        run: |
+          xcodebuild -workspace ios/App/App.xcworkspace -scheme App \
+            -sdk iphonesimulator -configuration Release \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO build
+      - name: Certificat Apple (si secrets présents)
+        if: ${{ env.HAS_APPLE_SECRETS == 'true' }}
+        env:
+          HAS_APPLE_SECRETS: ${{ secrets.APPLE_CERTIFICATE_BASE64 != '' }}
+        uses: apple-actions/import-codesign-certs@v3
+        with:
+          p12-file-base64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          p12-password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      - name: Archiver et exporter l'IPA (si secrets présents)
+        if: ${{ secrets.APPLE_CERTIFICATE_BASE64 != '' }}
+        env:
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
+          echo "${{ secrets.APPLE_PROVISIONING_PROFILE_BASE64 }}" | base64 --decode \
+            > ~/Library/MobileDevice/Provisioning\ Profiles/yaaden.mobileprovision
+          xcodebuild -workspace ios/App/App.xcworkspace -scheme App \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -archivePath build/Yaaden.xcarchive archive \
+            DEVELOPMENT_TEAM="$TEAM_ID" CODE_SIGN_STYLE=Manual \
+            PROVISIONING_PROFILE_SPECIFIER="Yaaden App Store"
+          cat > build/ExportOptions.plist <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>signingStyle</key><string>manual</string>
+          </dict></plist>
+          PLIST
+          xcodebuild -exportArchive -archivePath build/Yaaden.xcarchive \
+            -exportPath build/ipa -exportOptionsPlist build/ExportOptions.plist
+      - name: Publier l'IPA en artefact
+        if: ${{ secrets.APPLE_CERTIFICATE_BASE64 != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: yaaden-ipa
+          path: android/build/ipa/*.ipa

@@ -6,12 +6,14 @@
 // POST /api/verifications?action=decide (code admin) : valider ou refuser.
 // DELETE /api/verifications?driver_id=<id> (code admin) : supprimer une demande.
 import { send, handleOptions, requireToken, requireAdmin, clean, readBody,
+  rejectOversized, validPhone, validPlate, validId,
   getJson, putJson, delBlob, listJson } from './_lib.js';
 
 const MAX = { driver_id: 60, name: 80, phone: 30, plate: 20, note: 300 };
 
 export default async function handler(req, res) {
   if (handleOptions(req, res)) return;
+  if (rejectOversized(req, res)) return;
   const t = requireToken(res);
   if (!t) return;
 
@@ -19,6 +21,7 @@ export default async function handler(req, res) {
     const q = req.query || {};
     const driverId = clean(q.driver_id, MAX.driver_id);
     if (driverId) {
+      if (!validId(driverId)) return send(res, 200, { ok: true, status: 'none' });
       const v = await getJson('verifications/' + driverId + '.json', t);
       if (!v) return send(res, 200, { ok: true, status: 'none' });
       return send(res, 200, { ok: true, status: v.status, plate: v.plate || '' });
@@ -54,7 +57,7 @@ export default async function handler(req, res) {
       const driverId = clean(b.driver_id, MAX.driver_id);
       const decision = clean(b.decision, 10);
       const note = clean(b.note, MAX.note);
-      if (!driverId || !['verified', 'rejected'].includes(decision)) {
+      if (!validId(driverId) || !['verified', 'rejected'].includes(decision)) {
         return send(res, 400, { ok: false, error: 'Décision invalide.' });
       }
       const v = await getJson('verifications/' + driverId + '.json', t);
@@ -76,7 +79,7 @@ export default async function handler(req, res) {
     const driverName = clean(b.driver_name, MAX.name);
     const driverPhone = clean(b.driver_phone, MAX.phone);
     const plate = clean(b.plate, MAX.plate);
-    if (!driverId || !driverName || !driverPhone || !plate) {
+    if (!validId(driverId) || !driverName || !validPhone(driverPhone) || !validPlate(plate)) {
       return send(res, 400, { ok: false, error: 'Champs obligatoires manquants ou invalides.' });
     }
     try {

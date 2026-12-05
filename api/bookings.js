@@ -4,6 +4,7 @@
 // POST /api/bookings : réserver des places (décrémente les places restantes).
 // DELETE /api/bookings?id=<id> : annuler (passager ou code admin, places rendues).
 import { send, handleOptions, requireToken, adminOk, clean, newId, readBody,
+  rejectOversized, validPhone,
   getJson, putJson, delBlob, listJson, todayISO } from './_lib.js';
 
 const MAX = { id: 60, name: 80, phone: 30 };
@@ -23,6 +24,7 @@ function publicBooking(b) {
 
 export default async function handler(req, res) {
   if (handleOptions(req, res)) return;
+  if (rejectOversized(req, res)) return;
   const t = requireToken(res);
   if (!t) return;
 
@@ -65,7 +67,7 @@ export default async function handler(req, res) {
     const passengerName = clean(b.passenger_name, MAX.name);
     const passengerPhone = clean(b.passenger_phone, MAX.phone);
     const seats = Number(b.seats);
-    if (!/^[A-Za-z0-9-]+$/.test(rideId) || !passengerId || !passengerName || !passengerPhone) {
+    if (!/^[A-Za-z0-9-]+$/.test(rideId) || !passengerId || !passengerName || !validPhone(passengerPhone)) {
       return send(res, 400, { ok: false, error: 'Champs obligatoires manquants ou invalides.' });
     }
     if (!Number.isInteger(seats) || seats < 1 || seats > 8) {

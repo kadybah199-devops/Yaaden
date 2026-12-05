@@ -2,12 +2,13 @@
 // POST /api/trip-status : le conducteur signale « j'arrive », « je suis arrivé »
 //   ou annule le signal (le statut est enregistré sur le trajet).
 // GET /api/trip-status?ride_id=<id> : statut actuel du trajet.
-import { send, handleOptions, requireToken, clean, readBody, getJson, putJson } from './_lib.js';
+import { send, handleOptions, requireToken, clean, readBody, rejectOversized, getJson, putJson } from './_lib.js';
 
 const STATUSES = ['idle', 'arriving', 'arrived'];
 
 export default async function handler(req, res) {
   if (handleOptions(req, res)) return;
+  if (rejectOversized(req, res)) return;
   const t = requireToken(res);
   if (!t) return;
 

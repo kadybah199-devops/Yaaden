@@ -4,6 +4,7 @@
 // DELETE /api/rides?id=<id> : le conducteur annule son trajet (driver_id dans
 //   le corps) ; avec le code admin, suppression définitive.
 import { send, handleOptions, requireToken, adminOk, clean, newId, readBody,
+  rejectOversized, validPhone, validId,
   getJson, putJson, delBlob, listJson, todayISO } from './_lib.js';
 
 const SCOPES = ['ville', 'inter'];
@@ -40,6 +41,7 @@ function publicRide(r, verifiedMap) {
 
 export default async function handler(req, res) {
   if (handleOptions(req, res)) return;
+  if (rejectOversized(req, res)) return;
   const t = requireToken(res);
   if (!t) return;
 
@@ -105,13 +107,19 @@ export default async function handler(req, res) {
     const options = Array.isArray(b.options)
       ? b.options.filter((o) => ['clim', 'bagages', 'musique'].includes(o)) : [];
 
-    if (!driverId || !driver || !phone || !SCOPES.includes(type) || !from || !to || from === to) {
+    if (!validId(driverId) || !driver || !validPhone(phone) || !SCOPES.includes(type) || !from || !to || from === to) {
       return send(res, 400, { ok: false, error: 'Champs obligatoires manquants ou invalides.' });
     }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < todayISO()) {
-      return send(res, 400, { ok: false, error: 'Date invalide (choisissez aujourd\u2019hui ou après).' });
+    const dateParts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+    const realDate = dateParts && (() => {
+      const d = new Date(Date.UTC(+dateParts[1], +dateParts[2] - 1, +dateParts[3]));
+      return d.getUTCFullYear() === +dateParts[1] && d.getUTCMonth() === +dateParts[2] - 1 && d.getUTCDate() === +dateParts[3];
+    })();
+    if (!realDate || date < todayISO()) {
+      return send(res, 400, { ok: false, error: 'Date invalide (choisissez aujourd’hui ou après).' });
     }
-    if (!/^\d{2}:\d{2}$/.test(time)) {
+    const timeParts = /^(\d{2}):(\d{2})$/.exec(time);
+    if (!timeParts || +timeParts[1] > 23 || +timeParts[2] > 59) {
       return send(res, 400, { ok: false, error: 'Heure invalide.' });
     }
     if (!Number.isInteger(seats) || seats < 1 || seats > 8) {

@@ -2,6 +2,7 @@
 // Stockage : magasin Blob privé « yaaden-data », un fichier JSON par objet.
 // Le jeton vit dans BLOB_READ_WRITE_TOKEN (Vercel), jamais dans le code.
 import { list, get, put, del } from '@vercel/blob';
+import { createHash, timingSafeEqual } from 'node:crypto';
 
 /* CORS : l'application Android (Capacitor) appelle ces API depuis une autre
    origine que yaaden.vercel.app, donc on autorise toutes les origines. */
@@ -13,6 +14,8 @@ export function setCors(res) {
 
 export function send(res, status, obj) {
   setCors(res);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', 'no-store');
   return res.status(status).json(obj);
 }
 
@@ -40,12 +43,25 @@ export function requireToken(res) {
 }
 
 /* Code admin (page admin.html) : en-tête « x-admin-code », comparé à
-   la variable d'environnement ADMIN_CODE. */
+   la variable d'environnement ADMIN_CODE. Comparaison à temps constant
+   (empreintes SHA-256) et frein anti-force-brute : après 5 échecs en
+   10 minutes depuis la même adresse, les essais sont refusés (429). */
+const adminFailures = new Map();
+
+function clientIp(req) {
+  const fwd = req.headers && req.headers['x-forwarded-for'];
+  if (typeof fwd === 'string' && fwd) return fwd.split(',')[0].trim();
+  return (req.socket && req.socket.remoteAddress) || 'inconnu';
+}
+
 export function adminOk(req) {
   const code = process.env.ADMIN_CODE;
   if (!code) return false;
   const given = req.headers['x-admin-code'];
-  return typeof given === 'string' && given.length > 0 && given === code;
+  if (typeof given !== 'string' || given.length === 0) return false;
+  const a = createHash('sha256').update(given).digest();
+  const b = createHash('sha256').update(code).digest();
+  return timingSafeEqual(a, b);
 }
 
 export function requireAdmin(req, res) {
@@ -53,10 +69,20 @@ export function requireAdmin(req, res) {
     send(res, 500, { ok: false, error: 'Code admin non configuré.' });
     return false;
   }
+  const ip = clientIp(req);
+  const now = Date.now();
+  const rec = adminFailures.get(ip);
+  if (rec && rec.count >= 5 && now - rec.first < 10 * 60 * 1000) {
+    send(res, 429, { ok: false, error: 'Trop de tentatives. Réessayez dans quelques minutes.' });
+    return false;
+  }
   if (!adminOk(req)) {
+    if (!rec || now - rec.first >= 10 * 60 * 1000) adminFailures.set(ip, { count: 1, first: now });
+    else rec.count += 1;
     send(res, 401, { ok: false, error: 'Code incorrect.' });
     return false;
   }
+  adminFailures.delete(ip);
   return true;
 }
 
@@ -78,6 +104,37 @@ export function readBody(req) {
   }
   if (!body || typeof body !== 'object') body = {};
   return body;
+}
+
+/* Refuse les corps de requête démesurés (32 Ko suffisent largement :
+   les formulaires Yaaden font quelques centaines d'octets). */
+export function rejectOversized(req, res) {
+  const len = Number(req.headers && req.headers['content-length']);
+  const strLen = typeof req.body === 'string' ? req.body.length : 0;
+  if ((Number.isFinite(len) && len > 32768) || strLen > 32768) {
+    send(res, 413, { ok: false, error: 'Requête trop volumineuse.' });
+    return true;
+  }
+  return false;
+}
+
+/* Numéro de téléphone plausible : 8 à 15 chiffres, « + » initial accepté,
+   espaces et tirets tolérés (formats guinéen et international). */
+export function validPhone(value) {
+  if (typeof value !== 'string') return false;
+  const digits = value.replace(/[\s.\-()]/g, '');
+  return /^\+?\d{8,15}$/.test(digits);
+}
+
+/* Plaque d'immatriculation plausible : lettres, chiffres, espaces, tirets. */
+export function validPlate(value) {
+  return typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9 -]{3,19}$/.test(value.trim());
+}
+
+/* Identifiant sûr pour un chemin de magasin : lettres, chiffres, - et _.
+   Bloque toute tentative de sortie du préfixe (« ../ »). */
+export function validId(value) {
+  return typeof value === 'string' && /^[A-Za-z0-9_-]{4,60}$/.test(value);
 }
 
 /* Lit un fichier JSON du magasin ; null s'il n'existe pas ou est illisible.

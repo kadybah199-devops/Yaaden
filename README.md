@@ -147,3 +147,16 @@ Un service de **Digifind** — transformation digitale & IA.
   La PWA est déjà installable : le lien https://yaaden.vercel.app partagé dans WhatsApp
   suffit pour les premiers essais à Conakry, sans passer par les stores.
 - Backend (comptes, réservations partagées, notifications) quand les premiers utilisateurs seront là.
+
+## v7.2 — sécurité et préparation stores (5 déc. 2026)
+
+- API durcie : comparaison du code admin à temps constant, frein anti-force-brute
+  (5 échecs en 10 min → 429), corps de requête plafonnés à 32 Ko (413),
+  validation des numéros de téléphone et des plaques, dates/heures réelles
+  vérifiées, identifiants contrôlés avant tout accès au magasin (anti « ../ »),
+  réponses API en `no-store` + `nosniff`.
+- En-têtes de sécurité web (`vercel.json`) : CSP, `X-Frame-Options: DENY`,
+  `Referrer-Policy`, `Permissions-Policy` (géolocalisation locale uniquement),
+  page admin en `noindex`.
+- Page de confidentialité publique : `privacy.html` (lien dans le pied de page),
+  requise par Google Play et l'App Store.

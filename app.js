@@ -39,67 +39,8 @@ const PLACE_COORDS = {
 /* Rayon « Près de moi » : 10 km en ville, 50 km entre villes (ville de départ). */
 const GEO_RADIUS_KM = { ville: 10, inter: 50 };
 /* Vérification des conducteurs de démo : pièce d'identité + permis contrôlés. */
-const DRIVER_INFO = {
-  'Mamadou Bah':{verified:true, plate:'RC 1234 AB'},
-  'Fatoumata Diallo':{verified:true, plate:'RC 5678 CD'},
-  'Ibrahima Sow':{verified:true, plate:'RC 9012 EF'},
-  'Aïcha Camara':{verified:true, plate:'RC 3456 GH'},
-  'Abdoulaye Barry':{verified:false, plate:'RC 7890 IJ'},
-  'Ousmane Sylla':{verified:true, plate:'RC 2345 KL'},
-  'Mariam Condé':{verified:true, plate:'RC 6789 MN'},
-  'Alpha Diallo':{verified:false, plate:'RC 1122 OP'},
-  'Sekou Touré':{verified:true, plate:'RC 3344 QR'},
-  'Aminata Touré':{verified:true, plate:'RC 5566 ST'},
-  'Lamine Keïta':{verified:false, plate:'RC 7788 UV'},
-  'Nabintou Baldé':{verified:true, plate:'RC 9900 WX'},
-  'Moussa Konaté':{verified:false, plate:'RC 1212 YZ'},
-  'Fodé Camara':{verified:true, plate:'RC 3434 AB'},
-  'Thierno Diallo':{verified:true, plate:'RC 5656 CD'},
-  'Kadiatou Barry':{verified:true, plate:'RC 7878 EF'},
-  'Mamadou Yéro Bah':{verified:true, plate:'RC 9090 GH'},
-  'Aïssatou Sow':{verified:false, plate:'RC 1313 IJ'},
-  'Ibrahima Kalil Camara':{verified:true, plate:'RC 2424 KL'},
-  'Fatoumata Binta Diallo':{verified:true, plate:'RC 3535 MN'},
-  'Abdoul Karim Sylla':{verified:true, plate:'RC 4646 OP'},
-  'Mariam Kaba':{verified:false, plate:'RC 5757 QR'},
-  'Oumar Bangoura':{verified:true, plate:'RC 6868 ST'},
-  'Saran Condé':{verified:true, plate:'RC 7979 UV'},
-  'Lamine Touré':{verified:false, plate:'RC 8080 WX'}
-};
 
-/* Trajets de démo : day = décalage en jours à partir d'aujourd'hui (toujours futurs). */
-const DEMO_TRIPS = [
-  { from:'Conakry', to:'Kindia', day:1, time:'07:30', price:120000, seats:3, driver:'Mamadou Bah', rating:4.9, trips:42, car:'Toyota Corolla — grise', phone:'224622345678', options:['clim','bagages'], meeting:'Rond-point de Bambéto', desc:'Départ ponctuel, pause café à Coyah. Conduite tranquille.' },
-  { from:'Conakry', to:'Kindia', day:1, time:'14:00', price:120000, seats:2, driver:'Fatoumata Diallo', rating:4.8, trips:27, car:'Hyundai i10 — blanche', phone:'224623456789', options:['bagages','musique'], meeting:'Marché Madina, porte 3', desc:'Je rentre à Kindia pour le week-end, 2 places libres.' },
-  { from:'Conakry', to:'Mamou', day:1, time:'06:00', price:220000, seats:4, driver:'Ibrahima Sow', rating:4.7, trips:58, car:'Toyota Prado — noire', phone:'224624567890', options:['clim','bagages','musique'], meeting:'Gare routière de Matoto', desc:'Trajet direct, arrêt à Kindia pour le petit-déjeuner.' },
-  { from:'Conakry', to:'Labé', day:2, time:'06:30', price:300000, seats:3, driver:'Aïcha Camara', rating:5.0, trips:19, car:'Mitsubishi Pajero — bleue', phone:'224625678901', options:['clim','bagages'], meeting:'Carrefour de Kagbélen', desc:'Départ tôt pour arriver avant la nuit. Bagages bienvenus.' },
-  { from:'Conakry', to:'Boké', day:2, time:'08:00', price:180000, seats:2, driver:'Abdoulaye Barry', rating:4.6, trips:33, car:'Toyota Hilux — rouge', phone:'224626789012', options:['bagages'], meeting:'Km 36, station Total', desc:'Je vais à Boké pour le travail, places à l\u2019arrière.' },
-  { from:'Conakry', to:'Kankan', day:3, time:'05:30', price:400000, seats:4, driver:'Ousmane Sylla', rating:4.9, trips:71, car:'Toyota Land Cruiser — blanche', phone:'224627890123', options:['clim','bagages','musique'], meeting:'Gare routière de Matoto', desc:'Grand voyage, départ très tôt. Pause déjeuner à Mamou.' },
-  { from:'Kindia', to:'Conakry', day:1, time:'16:00', price:120000, seats:3, driver:'Mariam Condé', rating:4.8, trips:22, car:'Kia Picanto — rouge', phone:'224628901234', options:['musique','bagages'], meeting:'Centre-ville de Kindia, pharmacie', desc:'Retour à Conakry en fin de journée.' },
-  { from:'Labé', to:'Conakry', day:3, time:'07:00', price:300000, seats:2, driver:'Alpha Diallo', rating:4.7, trips:15, car:'Nissan Patrol — verte', phone:'224629012345', options:['clim','bagages'], meeting:'Gare de Labé', desc:'Descente sur Conakry, 2 places disponibles.' },
-  { from:'Conakry', to:'Nzérékoré', day:4, time:'05:00', price:500000, seats:3, driver:'Sekou Touré', rating:4.9, trips:48, car:'Toyota Prado — grise', phone:'224620123456', options:['clim','bagages','musique'], meeting:'Gare routière de Matoto', desc:'Long trajet vers la Guinée forestière. Départ à l\u2019aube.' },
-  { from:'Conakry', to:'Faranah', day:2, time:'07:00', price:350000, seats:4, driver:'Aminata Touré', rating:4.8, trips:26, car:'Hyundai Tucson — noire', phone:'224621234567', options:['clim','bagages'], meeting:'Rond-point de Bambéto', desc:'Je rends visite à ma famille à Faranah.' },
-  { from:'Conakry', to:'Coyah', day:1, time:'09:00', price:40000, seats:3, driver:'Lamine Keïta', rating:4.5, trips:64, car:'Toyota Yaris — jaune', phone:'224622234567', options:['bagages'], meeting:'Marché Madina', desc:'Petit trajet, je fais l\u2019aller-retour dans la journée.' },
-  { from:'Mamou', to:'Labé', day:2, time:'10:00', price:100000, seats:2, driver:'Nabintou Baldé', rating:4.9, trips:12, car:'Suzuki Swift — bleue', phone:'224623234567', options:['musique'], meeting:'Gare de Mamou', desc:'Trajet entre les deux villes du Fouta.' },
-  { from:'Kankan', to:'Siguiri', day:3, time:'08:30', price:100000, seats:3, driver:'Moussa Konaté', rating:4.6, trips:29, car:'Toyota Corolla — blanche', phone:'224624234567', options:['bagages','musique'], meeting:'Centre-ville de Kankan', desc:'Direction Siguiri, arrêt possible à Bouré.' },
-  { from:'Conakry', to:'Dubréka', day:1, time:'11:00', price:50000, seats:2, driver:'Fodé Camara', rating:4.7, trips:18, car:'Renault Duster — grise', phone:'224625234567', options:['bagages'], meeting:'Km 36', desc:'Je monte à Dubréka, 2 places libres.' },
-];
 
-/* Trajets de démo EN VILLE à Conakry : 10 000 – 25 000 GNF, comme le taxi en commun. */
-const DEMO_CITY_TRIPS = [
-  { from:'Kipé', to:'Kaloum', day:1, time:'07:00', price:20000, seats:3, driver:'Thierno Diallo', rating:4.9, trips:86, car:'Toyota Corolla — blanche', phone:'224622112233', options:['clim','musique'], meeting:'Kipé, station Shell', desc:'Trajet du matin vers le centre-ville, tous les jours ouvrés.' },
-  { from:'Bambéto', to:'Matoto', day:1, time:'07:30', price:15000, seats:2, driver:'Kadiatou Barry', rating:4.8, trips:41, car:'Kia Picanto — bleue', phone:'224623112233', options:['musique'], meeting:'Rond-point de Bambéto', desc:'Je descends à Matoto pour le travail, départ à l\u2019heure.' },
-  { from:'Cosa', to:'Kaloum', day:1, time:'06:45', price:20000, seats:3, driver:'Mamadou Yéro Bah', rating:4.7, trips:63, car:'Hyundai i20 — grise', phone:'224624112233', options:['clim','bagages'], meeting:'Cosa, carrefour principal', desc:'Départ tôt pour éviter les embouteillages.' },
-  { from:'Hamdallaye', to:'Dixinn', day:1, time:'08:00', price:10000, seats:4, driver:'Aïssatou Sow', rating:4.9, trips:35, car:'Toyota Yaris — rouge', phone:'224625112233', options:['musique','bagages'], meeting:'Hamdallaye, marché', desc:'Petit trajet vers Dixinn, 4 places.' },
-  { from:'Lambanyi', to:'Matam', day:1, time:'07:15', price:15000, seats:2, driver:'Ibrahima Kalil Camara', rating:4.6, trips:24, car:'Nissan Micra — noire', phone:'224626112233', options:['clim'], meeting:'Lambanyi, mosquée', desc:'Direction Matam le matin, retour le soir.' },
-  { from:'Nongo', to:'Kipé', day:1, time:'17:30', price:10000, seats:3, driver:'Fatoumata Binta Diallo', rating:4.8, trips:29, car:'Suzuki Swift — blanche', phone:'224627112233', options:['musique'], meeting:'Nongo, cité', desc:'Retour du soir vers Kipé.' },
-  { from:'Sonfonia', to:'Kaloum', day:2, time:'07:00', price:25000, seats:3, driver:'Abdoul Karim Sylla', rating:4.9, trips:52, car:'Toyota Prado — noire', phone:'224628112233', options:['clim','bagages','musique'], meeting:'Sonfonia, gare', desc:'Grand trajet du matin, climatisé.' },
-  { from:'Kagbélen', to:'Ratoma', day:2, time:'08:30', price:15000, seats:2, driver:'Mariam Kaba', rating:4.7, trips:17, car:'Kia Rio — grise', phone:'224629112233', options:['bagages'], meeting:'Kagbélen, carrefour', desc:'Je vais à Ratoma, 2 places libres.' },
-  { from:'Taouyah', to:'Kaloum', day:2, time:'07:45', price:15000, seats:3, driver:'Oumar Bangoura', rating:4.8, trips:38, car:'Toyota Corolla — bleue', phone:'224620112233', options:['clim','musique'], meeting:'Taouyah, corniche', desc:'Descente vers Kaloum par la corniche.' },
-  { from:'Kaporo', to:'Matoto', day:1, time:'16:30', price:20000, seats:2, driver:'Saran Condé', rating:4.9, trips:21, car:'Hyundai Tucson — blanche', phone:'224621112233', options:['clim','bagages'], meeting:'Kaporo Rails', desc:'Trajet de l\u2019après-midi vers Matoto.' },
-  { from:'Kaloum', to:'Kipé', day:1, time:'18:00', price:20000, seats:3, driver:'Thierno Diallo', rating:4.9, trips:86, car:'Toyota Corolla — blanche', phone:'224622112233', options:['clim','musique'], meeting:'Kaloum, port', desc:'Retour du soir vers Kipé.' },
-  { from:'Enco 5', to:'Madina', day:2, time:'09:00', price:10000, seats:4, driver:'Lamine Touré', rating:4.5, trips:47, car:'Toyota Starlet — jaune', phone:'224622223344', options:['bagages'], meeting:'Enco 5, marché', desc:'Petit trajet vers le marché Madina.' },
-];
 
 const OPTION_LABELS = { clim:'Climatisation', bagages:'Bagages acceptés', musique:'Musique' };
 const OPTION_ICONS = { clim:'i-snow', bagages:'i-bag', musique:'i-music' };
@@ -212,7 +153,7 @@ function mapServerRide(r) {
     id: 'srv-' + r.id, serverId: r.id, server: true,
     type: r.type, from: r.from, to: r.to, date: r.date, time: r.time,
     price: r.price, seats: r.seats, seatsLeftServer: r.seats_left,
-    driver: r.driver, rating: 5.0, trips: 0,
+    driver: r.driver, rating: null, trips: 0,
     car: r.car || 'Véhicule non précisé', phone: r.phone,
     options: r.options || [], meeting: r.meeting || '', desc: r.desc || '',
     mine: r.driver_id === deviceId(), verified: !!r.verified, plate: r.plate || '',
@@ -374,9 +315,7 @@ function driverVerification(trip) {
     if (st === 'pending') return { status:'pending', plate: plate };
     return { status:'none', plate: '' };
   }
-  const info = DRIVER_INFO[trip.driver];
-  if (!info) return { status:'none', plate:'' };
-  return { status: info.verified ? 'verified' : 'none', plate: info.plate || '' };
+  return { status: trip.verified ? 'verified' : 'none', plate: trip.plate || '' };
 }
 function verifyBadgeHTML(v) {
   if (v.status === 'verified') return '<span class="pill verified"><svg class="ic"><use href="#i-shield"/></svg>Vérifié</span>';
@@ -437,12 +376,6 @@ function arrivalStatusHTML(trip) {
 
 /* ---------- Données : démo + serveur + publiés ---------- */
 function allTrips() {
-  const demo = DEMO_TRIPS.map(function (t, i) {
-    return Object.assign({}, t, { id:'demo-' + i, type:'inter', date: dateFromOffset(t.day), mine:false, demo:true });
-  });
-  const city = DEMO_CITY_TRIPS.map(function (t, i) {
-    return Object.assign({}, t, { id:'city-' + i, type:'ville', date: dateFromOffset(t.day), mine:false, demo:true });
-  });
   const server = serverRides.map(mapServerRide);
   const serverIds = {};
   server.forEach(function (t) { serverIds[t.serverId] = true; });
@@ -456,7 +389,7 @@ function allTrips() {
   // Copie locale de mes trajets : on ignore ceux déjà reçus du serveur.
   const mine = myTrips.filter(function (t) { return !t.serverId || !serverIds[t.serverId]; })
     .map(function (t) { return Object.assign({}, t, { type: t.type || 'inter', mine:true }); });
-  return demo.concat(city, server, mine).sort(function (a, b) {
+  return server.concat(mine).sort(function (a, b) {
     return (a.date + a.time).localeCompare(b.date + b.time);
   });
 }
@@ -504,14 +437,12 @@ function tripCardHTML(trip) {
       arrivalBadgeHTML(trip) +
       (booked ? '<span class="booking-badge"><svg class="ic"><use href="#i-check"/></svg>Réservé : ' + booked.seats + ' place' + (booked.seats > 1 ? 's' : '') + '</span>' : '') +
       (trip.mine ? '<span class="pill"><svg class="ic"><use href="#i-car"/></svg>Mon trajet</span>' : '') +
-      (trip.demo ? '<span class="pill demo">Exemple</span>' : '') +
       optionPills(trip) +
     '</div>' +
     '<div class="ticket-perfo" aria-hidden="true"></div>' +
     '<div class="trip-driver">' + avatarHTML(trip.driver) +
       '<div class="driver-info"><div class="driver-name">' + esc(trip.driver) + '</div>' +
-      '<div class="driver-sub"><svg class="ic"><use href="#i-star"/></svg>' + trip.rating.toFixed(1) +
-      ' · ' + trip.trips + ' trajets · ' + esc(trip.car) + '</div></div>' +
+      '<div class="driver-sub">' + esc(trip.car) + '</div></div>' +
       '<svg class="ic chev"><use href="#i-chev"/></svg>' +
     '</div>' +
   '</button>';
@@ -521,8 +452,8 @@ function renderResults(list, title) {
   document.getElementById('results-title').textContent = title || 'Prochains départs';
   document.getElementById('results-count').textContent = list.length ? list.length + ' trajet' + (list.length > 1 ? 's' : '') : '';
   if (!list.length) {
-    box.innerHTML = '<div class="empty"><strong>Aucun trajet trouvé</strong>' +
-      '<p>Essayez une autre date ou un autre trajet, ou publiez votre propre trajet.</p>' +
+    box.innerHTML = '<div class="empty"><strong>Aucun trajet pour le moment</strong>' +
+      '<p>Les trajets publiés par les conducteurs apparaîtront ici. Essayez une autre date, ou publiez votre propre trajet.</p>' +
       '<button type="button" class="btn btn-navy btn-small" id="empty-publish">Publier un trajet</button></div>';
     const b = document.getElementById('empty-publish');
     if (b) b.addEventListener('click', function () { showScreen('publish'); });
@@ -783,8 +714,7 @@ function renderDetail() {
     verifyLineHTML(v) +
     '<div class="detail-driver">' + avatarHTML(trip.driver) +
       '<div class="driver-info"><div class="driver-name">' + esc(trip.driver) + '</div>' +
-      '<div class="driver-sub"><svg class="ic"><use href="#i-star"/></svg>' + trip.rating.toFixed(1) +
-      ' · ' + trip.trips + ' trajets</div><div class="driver-sub">' + esc(trip.car) + '</div></div>' +
+      '<div class="driver-sub">' + esc(trip.car) + '</div></div>' +
       '<a class="btn btn-wa btn-small" href="' + waLink(trip.phone, msg) + '" target="_blank" rel="noopener"><svg class="ic"><use href="#i-wa"/></svg> WhatsApp</a>' +
     '</div>' +
     '<div class="detail-grid">' +

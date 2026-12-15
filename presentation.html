@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Yaaden — Arrête de courir. Réserve ta place. | Un service Digifind</title>
+<meta name="description" content="Yaaden, le covoiturage à Conakry et entre les villes de Guinée : réservez votre place avant de partir, conducteurs vérifiés, plaque affichée. Un service Digifind.">
+<meta name="theme-color" content="#0B1F33">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+  :root{--bg:#0B1F33;--card:#14324D;--card2:#0E2A47;--text:#F2F7FA;--muted:#A9C2D4;--mint:#3DDC97;--mint-dark:#0B5E4B}
+  *{box-sizing:border-box;margin:0;padding:0}
+  [hidden]{display:none!important}
+  html{-webkit-text-size-adjust:100%}
+  body{background:var(--bg);color:var(--text);font-family:'Plus Jakarta Sans',system-ui,sans-serif;line-height:1.55}
+  img,svg{max-width:100%}
+  a{color:inherit}
+  .wrap{max-width:1080px;margin:0 auto;padding:0 20px}
+  header{padding:20px 0}
+  header .wrap{display:flex;align-items:center;justify-content:space-between;gap:16px}
+  .brand{display:flex;align-items:center;gap:12px;text-decoration:none;font-weight:800;font-size:1.35rem}
+  .brand img{width:44px;height:44px;border-radius:12px}
+  .brand small{display:block;font-size:.72rem;font-weight:600;color:var(--muted);letter-spacing:.04em}
+  .btn{display:inline-block;background:var(--mint);color:#06281C;font-weight:800;text-decoration:none;padding:14px 26px;border-radius:999px;font-size:1rem}
+  .btn:active{transform:scale(.98)}
+  .btn-ghost{background:transparent;color:var(--text);border:2px solid rgba(242,247,250,.35)}
+  .btn-small{padding:10px 20px;font-size:.92rem}
+  .hero{padding:56px 0 64px;text-align:center}
+  .eyebrow{display:inline-block;background:rgba(61,220,151,.14);color:var(--mint);font-weight:700;font-size:.85rem;padding:6px 14px;border-radius:999px}
+  h1{font-size:clamp(2.2rem,7vw,4rem);font-weight:800;line-height:1.08;margin:22px auto 16px;max-width:16ch}
+  h1 .mint{color:var(--mint)}
+  .hero p{color:var(--muted);font-size:clamp(1.02rem,3vw,1.25rem);max-width:52ch;margin:0 auto 32px}
+  .cta-row{display:flex;flex-wrap:wrap;gap:14px;justify-content:center}
+  .stores{margin-top:20px;color:var(--muted);font-size:.92rem}
+  section{padding:56px 0}
+  h2{font-size:clamp(1.6rem,5vw,2.3rem);font-weight:800;text-align:center;margin-bottom:12px}
+  .sub{text-align:center;color:var(--muted);max-width:56ch;margin:0 auto 36px}
+  .grid{display:grid;gap:18px;grid-template-columns:1fr}
+  @media(min-width:700px){.grid{grid-template-columns:1fr 1fr}.grid-3{grid-template-columns:repeat(3,1fr)}}
+  .card{background:var(--card);border-radius:20px;padding:28px}
+  .card .ico{font-size:2rem;line-height:1}
+  .card h3{font-size:1.2rem;margin:14px 0 8px}
+  .card p{color:var(--muted)}
+  ol.steps{list-style:none;counter-reset:step;margin-top:16px}
+  ol.steps li{counter-increment:step;display:flex;gap:14px;padding:12px 0;border-top:1px solid rgba(242,247,250,.1);color:var(--muted)}
+  ol.steps li::before{content:counter(step);flex:0 0 30px;height:30px;border-radius:50%;background:var(--mint);color:#06281C;font-weight:800;display:flex;align-items:center;justify-content:center}
+  ol.steps strong{color:var(--text)}
+  .corridor{display:flex;align-items:center;justify-content:space-between;gap:14px;background:var(--card);border-radius:16px;padding:20px 24px;font-weight:700;font-size:1.05rem}
+  .corridor .arrow{color:var(--mint);font-weight:800}
+  .corridor small{display:block;color:var(--muted);font-weight:500;font-size:.88rem;margin-top:2px}
+  .trust{background:var(--card2);border-radius:24px;padding:36px 28px;text-align:center}
+  .trust .badge{display:inline-flex;align-items:center;gap:8px;background:rgba(61,220,151,.14);color:var(--mint);font-weight:800;padding:8px 16px;border-radius:999px;margin-bottom:18px}
+  .trust p{color:var(--muted);max-width:58ch;margin:0 auto}
+  .affil{text-align:center;padding:64px 0}
+  .affil p{color:var(--muted);max-width:56ch;margin:0 auto 26px}
+  footer{border-top:1px solid rgba(242,247,250,.1);padding:32px 0 44px;color:var(--muted);font-size:.92rem}
+  footer .wrap{display:flex;flex-wrap:wrap;gap:14px;justify-content:space-between;align-items:center}
+  footer a{color:var(--mint);text-decoration:none;font-weight:700}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap">
+    <a class="brand" href="/">
+      <img src="assets/icon.svg" alt="Yaaden">
+      <span>Yaaden<small>Un service Digifind</small></span>
+    </a>
+    <a class="btn btn-small" href="/">Ouvrir l'application</a>
+  </div>
+</header>
+
+<main>
+  <div class="hero wrap">
+    <span class="eyebrow">Covoiturage en Guinée</span>
+    <h1>Arrête de courir. <span class="mint">Réserve ta place.</span></h1>
+    <p>À Conakry comme entre les villes, trouve une voiture qui va dans ta direction et réserve ta place avant de partir — sans longue attente au bord de la route.</p>
+    <div class="cta-row">
+      <a class="btn" href="/">Réserver une place</a>
+      <a class="btn btn-ghost" href="https://wa.me/224620685645?text=Bonjour%20Yaaden%2C%20je%20veux%20des%20informations%20sur%20le%20covoiturage." target="_blank" rel="noreferrer">Nous écrire sur WhatsApp</a>
+    </div>
+    <p class="stores">Bientôt sur l'App Store et Google Play — en attendant, l'application est accessible directement en ligne.</p>
+  </div>
+
+  <section class="wrap">
+    <h2>Comment ça marche</h2>
+    <p class="sub">Passager ou conducteur, tout se fait en quelques touches.</p>
+    <div class="grid">
+      <article class="card">
+        <div class="ico" aria-hidden="true">🧍</div>
+        <h3>Tu es passager</h3>
+        <ol class="steps">
+          <li><span><strong>Choisis ton trajet</strong> — départ, arrivée, jour et heure.</span></li>
+          <li><span><strong>Réserve ta place</strong> dans une voiture qui va dans ta direction.</span></li>
+          <li><span><strong>Retrouve ton conducteur</strong> — il te prévient quand il approche.</span></li>
+          <li><span><strong>Paie en espèces ou Orange Money</strong>, directement au conducteur.</span></li>
+        </ol>
+      </article>
+      <article class="card">
+        <div class="ico" aria-hidden="true">🚗</div>
+        <h3>Tu es conducteur</h3>
+        <ol class="steps">
+          <li><span><strong>Fais vérifier ton identité</strong> — pièce d'identité et selfie sur WhatsApp.</span></li>
+          <li><span><strong>Publie ton trajet</strong> — itinéraire, heure et places libres.</span></li>
+          <li><span><strong>Reçois des réservations</strong> de passagers sur ta route.</span></li>
+          <li><span><strong>Partage tes frais</strong> — espèces ou Orange Money, sans intermédiaire.</span></li>
+        </ol>
+      </article>
+    </div>
+  </section>
+
+  <section class="wrap">
+    <h2>Les trajets de départ</h2>
+    <p class="sub">Yaaden commence sur les axes où l'attente est la plus longue, aux heures de pointe.</p>
+    <div class="grid grid-3">
+      <div class="corridor"><span>Kipé <span class="arrow">→</span> Kaloum<small>Le matin, vers le centre-ville</small></span></div>
+      <div class="corridor"><span>Bambéto <span class="arrow">→</span> Matoto<small>La transversale la plus demandée</small></span></div>
+      <div class="corridor"><span>Conakry <span class="arrow">→</span> Kindia<small>Le premier axe entre villes</small></span></div>
+    </div>
+  </section>
+
+  <section class="wrap">
+    <div class="trust">
+      <span class="badge">✓ Conducteur vérifié</span>
+      <h2>Tu sais avec qui tu pars</h2>
+      <p>Un conducteur ne peut publier un trajet qu'après vérification de sa pièce d'identité et de son selfie par notre équipe à Conakry. Son badge « Vérifié » et la plaque de sa voiture sont affichés avant ta réservation.</p>
+    </div>
+  </section>
+
+  <section class="affil wrap">
+    <h2>Yaaden est un service de Digifind</h2>
+    <p>Digifind conçoit des logiciels métier pour la Guinée et l'Afrique francophone. Yaaden est son service de covoiturage : la technologie au service de vos déplacements.</p>
+    <div class="cta-row">
+      <a class="btn" href="/">Ouvrir l'application Yaaden</a>
+      <a class="btn btn-ghost" href="https://digifind-rouge.vercel.app" target="_blank" rel="noreferrer">Découvrir Digifind</a>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>Yaaden — le covoiturage en Guinée. Un service <a href="https://digifind-rouge.vercel.app" target="_blank" rel="noreferrer">Digifind</a>.</span>
+    <span>Support WhatsApp : <a href="https://wa.me/224620685645" target="_blank" rel="noreferrer">+224 620 68 56 45</a></span>
+  </div>
+</footer>
+
+</body>
+</html>

@@ -1,7 +1,8 @@
 /* Yaaden — covoiturage en Guinée. Un service Digifind.
-   V7.7 : backend partagé, comptes téléphone, avis/signalements, et Lot 3 —
-   carte OpenStreetMap, suivi de trajet (position du conducteur partagée sur
-   activation, code de rendez-vous, lien de suivi révocable, SOS). Hors ligne,
+   V7.8 : backend partagé, comptes téléphone, avis/signalements, Lot 3
+   (carte, suivi de trajet, code de rendez-vous, SOS) et Lot 4 —
+   notifications (centre + Web Push), messagerie par réservation,
+   paiement espèces déclaré, favoris, historique, CGU. Hors ligne,
    l'appli continue avec les données locales. */
 'use strict';
 
@@ -245,6 +246,7 @@ function mergeServerBookings() {
   const fromServer = serverBookings.map(function (b) {
     return { id: 'sb-' + b.id, serverBookingId: b.id, tripId: 'srv-' + b.ride_id,
       seats: b.seats, at: b.created_at, passenger_verified: !!b.passenger_verified,
+      status: b.status || 'confirmed', payment: b.payment || null,
       meeting_code: b.meeting_code || storedCodes[b.ride_id] || null,
       rideSummary: b.ride || null };
   });
@@ -350,6 +352,7 @@ async function refreshServer() {
   renderVerifyStatus();
   renderAccount();
   if (currentDetailId) renderDetail();
+  fetchNotifications(); /* Lot 4 : badge cloche à jour */
 }
 /* Statut de vérification (serveur si connu, sinon local). */
 function myVerificationStatus() {
@@ -1492,6 +1495,11 @@ function renderMyTrips() {
   document.getElementById('count-published').textContent = published.length || '';
   document.getElementById('trips-dot').hidden = bookings.length === 0 && published.length === 0;
 
+  if (currentTab === 'history') {
+    box.innerHTML = historyHTML();
+    if (historyBookings === null) loadHistory();
+    return;
+  }
   if (currentTab === 'bookings') {
     if (!bookings.length) {
       box.innerHTML = '<div class="empty"><strong>Aucune réservation pour le moment</strong>' +
@@ -1536,10 +1544,15 @@ function renderMyTrips() {
         ' (' + b.seats + ' place' + (b.seats > 1 ? 's' : '') + ').';
       return '<div>' + tripCardHTML(trip) +
         arrivalStatusHTML(trip) +
-        (trip.server ? passengerPanelHTML(trip, b) : '') + rateHTML +
+        (trip.server ? passengerPanelHTML(trip, b) : '') +
+        (b.serverBookingId ? paymentBoxHTML(b, trip, 'passenger') : '') + rateHTML +
         '<div class="my-trip-actions">' +
           (trip.phone
             ? '<a class="btn btn-wa btn-small" href="' + waLink(trip.phone, msg) + '" target="_blank" rel="noopener"><svg class="ic"><use href="#i-wa"/></svg> WhatsApp</a>'
+            : '') +
+          (b.serverBookingId
+            ? '<button type="button" class="btn btn-primary btn-small" data-msg-open="' + esc(b.serverBookingId) +
+              '" data-msg-title="Messages — ' + esc(trip.driver) + '"><svg class="ic"><use href="#i-chat"/></svg> Messages</button>'
             : '') +
           '<button type="button" class="btn btn-danger btn-small" data-cancel-booking="' + esc(b.id) + '">Annuler</button>' +
         '</div></div>';
@@ -1569,6 +1582,11 @@ function renderMyTrips() {
           '<button type="button" class="btn btn-outline btn-small" data-arrival="arriving" data-arrival-trip="' + esc(t.id) + '">J’arrive</button>' +
           '<button type="button" class="btn btn-primary btn-small" data-arrival="arrived" data-arrival-trip="' + esc(t.id) + '">Je suis arrivé</button>') +
         '</div>' +
+        (t.server
+          ? '<div class="my-trip-actions"><button type="button" class="btn btn-primary btn-small" data-passengers="' +
+            esc(t.serverId) + '" data-passengers-title="Passagers — ' + esc(t.from) + ' → ' + esc(t.to) +
+            '"><svg class="ic"><use href="#i-seat"/></svg> Passagers, messages et paiements</button></div>'
+          : '') +
         '<div class="my-trip-actions">' +
           '<a class="btn btn-wa btn-small" href="https://wa.me/?text=' + encodeURIComponent(notifyMsg) + '" target="_blank" rel="noopener"><svg class="ic"><use href="#i-wa"/></svg> Prévenir les passagers</a>' +
           '<button type="button" class="btn btn-danger btn-small" data-cancel-trip="' + esc(t.id) + '">Supprimer le trajet</button>' +
@@ -1646,6 +1664,11 @@ function renderDetail() {
       '<button type="button" class="btn btn-danger btn-small" id="report-send">Envoyer le signalement</button>' +
       '</div>';
   }
+  html += '<div class="live-actions"><button type="button" class="btn btn-outline btn-small" data-fav-toggle="1" ' +
+    'data-fav-from="' + esc(trip.from) + '" data-fav-to="' + esc(trip.to) +
+    '" data-fav-type="' + esc(trip.type) + '">' +
+    (isFavorite(trip.from, trip.to, trip.type)
+      ? '★ Retirer des favoris' : '☆ Ajouter aux favoris') + '</button></div>';
   if (trip.mine) {
     html += '<div class="booked-ok"><svg class="ic"><use href="#i-car"/></svg>C\u2019est votre trajet publié.</div>';
   } else if (booked) {
@@ -1653,7 +1676,13 @@ function renderDetail() {
       ' place' + (booked.seats > 1 ? 's' : '') + ' sur ce trajet.</div>' +
       arrivalStatusHTML(trip) +
       (trip.server ? passengerPanelHTML(trip, booked, 'detail') : '') +
-      '<div class="sheet-actions"><button type="button" class="btn btn-danger" id="detail-cancel-booking">Annuler ma réservation</button></div>';
+      (booked.serverBookingId ? paymentBoxHTML(booked, trip, 'passenger') : '') +
+      '<div class="sheet-actions">' +
+      (booked.serverBookingId
+        ? '<button type="button" class="btn btn-primary" data-msg-open="' + esc(booked.serverBookingId) +
+          '" data-msg-title="Messages — ' + esc(trip.driver) + '">Messages avec le conducteur</button>'
+        : '') +
+      '<button type="button" class="btn btn-danger" id="detail-cancel-booking">Annuler ma réservation</button></div>';
   } else if (left === 0) {
     html += '<div class="booked-ok" style="background:#FFF1F1;color:var(--danger)">Ce trajet est complet.</div>';
   } else {
@@ -1665,7 +1694,7 @@ function renderDetail() {
       '<div class="total-line"><span>Total à payer au conducteur</span><span>' + esc(fmtGNF(total)) + '</span></div></div>' +
       '<div class="sheet-actions"><button type="button" class="btn btn-primary btn-big" id="detail-book">' +
       '<svg class="ic"><use href="#i-check"/></svg> Confirmer la réservation</button>' +
-      '<p class="form-note" style="margin:0"><svg class="ic"><use href="#i-money"/></svg> Aucun paiement en ligne pour le moment : payez en espèces ou via Orange Money, directement au conducteur.</p></div>';
+      '<p class="form-note" style="margin:0"><svg class="ic"><use href="#i-money"/></svg> Aucun paiement en ligne : payez en espèces directement au conducteur — <b>Yaaden n’encaisse pas l’argent</b>. Vous déclarerez le paiement dans Mes trajets. En réservant, vous acceptez les <a href="cgu.html" target="_blank" rel="noopener">conditions d’utilisation</a> (annulation, responsabilités).</p></div>';
   }
   document.getElementById('detail-body').innerHTML = html;
   mountMap('detail-map', tripMapPoints(trip, liveData[trip.serverId]));
@@ -2090,6 +2119,598 @@ function fillCitySelect(select, selected, list) {
     return '<option value="' + c + '"' + (c === selected ? ' selected' : '') + '>' + c + '</option>';
   }).join('');
 }
+
+/* ================= Lot 4 : notifications, messagerie, paiement espèces,
+   favoris, historique ================= */
+const LS_FAVORITES = 'yaaden_favorites_v1'; /* itinéraires favoris (local) */
+let favorites = loadJSON(LS_FAVORITES, []);
+let serverNotifications = [];
+let unreadNotifications = 0;
+let historyBookings = null; /* null = pas encore chargé */
+let threadState = { bookingId: null, title: '', canSend: false };
+
+const PAYMENT_LABELS = {
+  unpaid: 'Non effectué',
+  declared: 'Déclaré par le passager — en attente de confirmation du conducteur',
+  confirmed: 'Confirmé par le conducteur ✓',
+  disputed: 'Contesté — parlez-en dans les messages ou contactez le support'
+};
+
+function paymentBoxHTML(booking, trip, role) {
+  if (!booking || !booking.serverBookingId) return '';
+  const p = booking.payment || {};
+  const price = (p.price_per_seat_gnf !== null && p.price_per_seat_gnf !== undefined)
+    ? p.price_per_seat_gnf : (trip ? trip.price : null);
+  const seats = p.seats || booking.seats || 1;
+  const total = (p.amount_gnf !== null && p.amount_gnf !== undefined)
+    ? p.amount_gnf : (price !== null && price !== undefined ? price * seats : null);
+  const status = p.status || 'unpaid';
+  let actions = '';
+  if (role === 'passenger' && (status === 'unpaid' || status === 'disputed')) {
+    actions = '<button type="button" class="btn btn-primary btn-small" data-pay="declare" data-pay-booking="' +
+      esc(booking.serverBookingId) + '">J’ai payé en espèces</button>';
+  }
+  if (role === 'driver' && status === 'declared') {
+    actions = '<button type="button" class="btn btn-primary btn-small" data-pay="confirm" data-pay-booking="' +
+      esc(booking.serverBookingId) + '">Confirmer le paiement reçu</button>' +
+      '<button type="button" class="btn btn-danger btn-small" data-pay="dispute" data-pay-booking="' +
+      esc(booking.serverBookingId) + '">Contester</button>';
+  }
+  if (role === 'passenger' && status === 'confirmed') {
+    actions = '<button type="button" class="btn btn-outline btn-small" data-pay="dispute" data-pay-booking="' +
+      esc(booking.serverBookingId) + '">Contester</button>';
+  }
+  return '<div class="payment-box" data-payment-box="' + esc(booking.serverBookingId) + '">' +
+    '<strong><svg class="ic"><use href="#i-money"/></svg> Paiement espèces</strong>' +
+    (price !== null && price !== undefined
+      ? '<p class="live-note">' + esc(fmtGNF(price)) + ' par place × ' + seats +
+        ' place' + (seats > 1 ? 's' : '') + ' = <b>' + esc(fmtGNF(total)) + ' à payer au conducteur</b></p>'
+      : '') +
+    '<p class="live-note">État : <b>' + esc(PAYMENT_LABELS[status] || status) + '</b></p>' +
+    '<p class="live-note">Yaaden n’encaisse pas l’argent : payez le conducteur directement, en espèces (ou Orange Money entre vous). Ici, vous déclarez seulement le paiement.</p>' +
+    (actions ? '<div class="live-actions">' + actions + '</div>' : '') +
+    '</div>';
+}
+
+async function paymentTransition(bookingId, transition) {
+  try {
+    await ensureDevice();
+    const res = await apiFetch('/bookings?action=payment', { method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ booking_id: bookingId, device_id: deviceId(),
+        transition: transition }) });
+    if (!res.data || !res.data.ok) {
+      toast((res.data && res.data.error) || 'Mise à jour du paiement impossible.');
+      return;
+    }
+    toast(transition === 'declare' ? 'Paiement déclaré — le conducteur doit le confirmer.'
+      : transition === 'confirm' ? 'Paiement confirmé. Merci !'
+      : 'Paiement contesté — le support peut vous aider sur WhatsApp.');
+    await refreshServer();
+    if (threadState.bookingId) { /* feuille passagers ouverte : la rafraîchir */ }
+    const sheet = document.getElementById('thread-sheet');
+    if (sheet && !sheet.hidden && threadState.passengersRideId) {
+      openPassengers(threadState.passengersRideId, threadState.title);
+    }
+  } catch (e) {
+    toast('Paiement impossible hors ligne — vérifiez votre connexion.');
+  }
+}
+
+/* ---------- Centre de notifications ---------- */
+function renderBell() {
+  const badge = document.getElementById('bell-badge');
+  if (!badge) return;
+  badge.hidden = unreadNotifications <= 0;
+  badge.textContent = unreadNotifications > 99 ? '99+' : String(unreadNotifications);
+}
+
+async function fetchNotifications() {
+  try {
+    await ensureDevice();
+    const res = await apiFetch('/notifications?device_id=' +
+      encodeURIComponent(deviceId()));
+    if (res.status === 200 && res.data && res.data.ok) {
+      serverNotifications = res.data.notifications || [];
+      unreadNotifications = res.data.unread_count || 0;
+      renderBell();
+      renderNotifications();
+      return true;
+    }
+  } catch (e) { /* hors ligne : le centre garde le dernier état connu */ }
+  return false;
+}
+
+function renderNotifications() {
+  const box = document.getElementById('notif-list');
+  if (!box) return;
+  if (!serverNotifications.length) {
+    box.innerHTML = '<div class="empty"><strong>Aucune notification</strong>' +
+      '<p>Les confirmations de réservation, l’arrivée du conducteur et les nouveaux messages apparaîtront ici.</p></div>';
+    return;
+  }
+  box.innerHTML = serverNotifications.map(function (n) {
+    const when = n.created_at
+      ? new Date(n.created_at).toLocaleString('fr-FR') : '';
+    return '<button type="button" class="notif-item' + (n.read_at ? '' : ' unread') +
+      '" data-notif-id="' + esc(n.id) + '">' +
+      '<span class="notif-dot" aria-hidden="true"></span>' +
+      '<span class="notif-text"><strong>' + esc(n.title) + '</strong>' +
+      (n.body ? '<span>' + esc(n.body) + '</span>' : '') +
+      '<small>' + esc(when) + (n.read_at ? '' : ' · non lu') + '</small></span></button>';
+  }).join('');
+}
+
+async function markNotificationRead(id) {
+  try {
+    const res = await apiFetch('/notifications?action=mark_read', { method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(id
+        ? { device_id: deviceId(), id: id } : { device_id: deviceId() }) });
+    if (res.data && res.data.ok) {
+      const now = new Date().toISOString();
+      serverNotifications.forEach(function (n) {
+        if (!id || n.id === id) n.read_at = n.read_at || now;
+      });
+      unreadNotifications = res.data.unread_count || 0;
+      renderBell();
+      renderNotifications();
+    }
+  } catch (e) { /* silencieux */ }
+}
+
+/* ---------- Web Push : abonnement sur action explicite uniquement ---------- */
+function pushSupport() {
+  const ua = navigator.userAgent || '';
+  const isIOS = /iPhone|iPad|iPod/.test(ua);
+  const standalone = (window.matchMedia &&
+    window.matchMedia('(display-mode: standalone)').matches) ||
+    navigator.standalone === true;
+  const supported = 'serviceWorker' in navigator && 'PushManager' in window &&
+    'Notification' in window;
+  return { isIOS: isIOS, standalone: standalone, supported: supported,
+    permission: ('Notification' in window) ? Notification.permission : 'unsupported' };
+}
+
+async function currentPushSubscription() {
+  try {
+    if (!('serviceWorker' in navigator)) return null;
+    const reg = await navigator.serviceWorker.ready;
+    if (!reg.pushManager) return null;
+    return await reg.pushManager.getSubscription();
+  } catch (e) { return null; }
+}
+
+async function renderPushStatus() {
+  const box = document.getElementById('push-status');
+  if (!box) return;
+  const s = pushSupport();
+  let html = '';
+  if (!s.supported) {
+    html = '<p class="live-note">Les notifications push ne sont pas disponibles dans ce navigateur. ' +
+      'Le centre de notifications ci-dessous reste à jour à chaque ouverture de Yaaden.</p>';
+    if (s.isIOS && !s.standalone) {
+      html += '<p class="live-note"><b>Sur iPhone/iPad :</b> ajoutez d’abord Yaaden à l’écran d’accueil ' +
+        '(Partager → « Sur l’écran d’accueil », iOS 16.4 ou plus), puis rouvrez Yaaden depuis cette icône ' +
+        'pour activer les notifications. Dans Safari seul, Apple ne les autorise pas.</p>';
+    }
+  } else if (s.permission === 'denied') {
+    html = '<p class="live-note">Les notifications sont <b>bloquées</b> pour Yaaden dans les réglages de ce téléphone. ' +
+      'Autorisez-les dans les réglages du navigateur, puis revenez ici. En attendant, le centre ci-dessous fonctionne.</p>';
+  } else {
+    const sub = await currentPushSubscription();
+    if (sub) {
+      html = '<p class="live-note"><b>Activées sur ce téléphone ✓</b> Vous serez prévenu même quand Yaaden est fermé ' +
+        '(réservation, conducteur qui arrive, nouveau message).</p>' +
+        '<div class="live-actions"><button type="button" class="btn btn-outline btn-small" id="push-off">Désactiver sur ce téléphone</button></div>';
+    } else {
+      html = '<p class="live-note">Recevez une alerte même quand Yaaden est fermé : réservation confirmée ou annulée, ' +
+        'conducteur en approche ou arrivé, nouveau message, document bientôt expiré. ' +
+        'Activation uniquement si vous touchez le bouton — rien n’est envoyé sans votre accord.</p>' +
+        (s.isIOS && !s.standalone
+          ? '<p class="live-note"><b>Sur iPhone/iPad :</b> les notifications ne marchent que si Yaaden est installé sur l’écran d’accueil (iOS 16.4+). Dans Safari, l’activation peut échouer.</p>'
+          : '') +
+        '<div class="live-actions"><button type="button" class="btn btn-primary btn-small" id="push-on">Activer les notifications</button></div>';
+    }
+  }
+  box.innerHTML = html;
+  const on = document.getElementById('push-on');
+  if (on) on.addEventListener('click', enablePush);
+  const off = document.getElementById('push-off');
+  if (off) off.addEventListener('click', disablePush);
+}
+
+function urlBase64ToUint8Array(base64String) {
+  const padding = '='.repeat((4 - base64String.length % 4) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const raw = window.atob(base64);
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out;
+}
+
+async function enablePush() {
+  const s = pushSupport();
+  if (!s.supported) { renderPushStatus(); return; }
+  try {
+    /* Permission demandée uniquement sur ce geste explicite. */
+    const permission = await Notification.requestPermission();
+    if (permission !== 'granted') {
+      toast('Notifications refusées — le centre de notifications reste disponible.');
+      renderPushStatus();
+      return;
+    }
+    const cfg = await apiFetch('/notifications?config=1');
+    const key = cfg.data && cfg.data.vapid_public_key;
+    if (!key) {
+      toast('Notifications push bientôt disponibles — le centre ci-dessous fonctionne déjà.');
+      return;
+    }
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(key)
+      });
+    }
+    await ensureDevice();
+    const res = await apiFetch('/notifications?action=subscribe', { method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ device_id: deviceId(),
+        subscription: sub.toJSON ? sub.toJSON() : sub }) });
+    if (!res.data || !res.data.ok) {
+      toast((res.data && res.data.error) || 'Activation impossible pour le moment.');
+      return;
+    }
+    toast('Notifications activées sur ce téléphone ✓');
+    renderPushStatus();
+  } catch (e) {
+    toast('Activation impossible sur cet appareil — le centre de notifications reste disponible.');
+    renderPushStatus();
+  }
+}
+
+async function disablePush() {
+  try {
+    const sub = await currentPushSubscription();
+    if (sub) {
+      await apiFetch('/notifications?action=unsubscribe', { method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ device_id: deviceId(), endpoint: sub.endpoint }) })
+        .catch(function () {});
+      await sub.unsubscribe();
+    }
+    toast('Notifications désactivées sur ce téléphone.');
+  } catch (e) {
+    toast('Désactivation impossible pour le moment.');
+  }
+  renderPushStatus();
+}
+
+/* ---------- Messagerie par réservation ---------- */
+function openThreadSheet() {
+  document.getElementById('thread-sheet').hidden = false;
+  document.getElementById('thread-backdrop').hidden = false;
+  document.body.style.overflow = 'hidden';
+}
+function closeThreadSheet() {
+  document.getElementById('thread-sheet').hidden = true;
+  document.getElementById('thread-backdrop').hidden = true;
+  document.body.style.overflow = '';
+  threadState = { bookingId: null, title: '', canSend: false };
+}
+
+async function openThread(bookingId, title) {
+  threadState = { bookingId: bookingId, title: title || 'Messages', canSend: false };
+  openThreadSheet();
+  const body = document.getElementById('thread-body');
+  body.innerHTML = '<h2 id="thread-title">' + esc(threadState.title) + '</h2>' +
+    '<p class="live-note">Chargement des messages…</p>';
+  try {
+    await ensureDevice();
+    const res = await apiFetch('/messages?booking_id=' +
+      encodeURIComponent(bookingId) + '&device_id=' +
+      encodeURIComponent(deviceId()));
+    if (!res.data || !res.data.ok) {
+      body.innerHTML = '<h2 id="thread-title">' + esc(threadState.title) + '</h2>' +
+        '<p class="live-note">' + esc((res.data && res.data.error) ||
+          'Messages indisponibles pour le moment.') + '</p>';
+      return;
+    }
+    threadState.canSend = !!res.data.can_send;
+    renderThread(res.data.messages || []);
+  } catch (e) {
+    body.innerHTML = '<h2 id="thread-title">' + esc(threadState.title) + '</h2>' +
+      '<p class="live-note">Messages indisponibles hors ligne.</p>';
+  }
+}
+
+function renderThread(messages) {
+  const body = document.getElementById('thread-body');
+  const list = messages.length ? messages.map(function (m) {
+    const when = m.created_at
+      ? new Date(m.created_at).toLocaleString('fr-FR') : '';
+    if (m.sender_role === 'system') {
+      return '<div class="msg-system">' + esc(m.text) +
+        '<small>' + esc(when) + '</small></div>';
+    }
+    const mine = (m.sender_role === 'passenger' && !threadState.asDriver) ||
+      (m.sender_role === 'driver' && threadState.asDriver);
+    return '<div class="msg-row' + (mine ? ' mine' : '') + '">' +
+      '<div class="msg-bubble"><strong>' + esc(m.sender_name) + '</strong>' +
+      '<p>' + esc(m.text) + '</p><small>' + esc(when) + '</small></div></div>';
+  }).join('')
+    : '<p class="live-note">Aucun message pour le moment. Écrivez au ' +
+      (threadState.asDriver ? 'passager' : 'conducteur') +
+      ' pour le rendez-vous, un retard, un bagage…</p>';
+  body.innerHTML = '<h2 id="thread-title">' + esc(threadState.title) + '</h2>' +
+    '<p class="live-note">Messages entre conducteur et passager de cette réservation uniquement. ' +
+    'Ne partagez pas vos codes ou mots de passe.</p>' +
+    '<div class="msg-list" id="msg-list">' + list + '</div>' +
+    (threadState.canSend
+      ? '<form id="msg-form" autocomplete="off">' +
+        '<label class="field"><span class="field-label">Votre message (1000 caractères max)</span>' +
+        '<textarea id="msg-text" rows="2" maxlength="1000" placeholder="Ex. : Je suis au rond-point, casquette rouge."></textarea></label>' +
+        '<button type="submit" class="btn btn-primary btn-big"><svg class="ic"><use href="#i-send"/></svg> Envoyer</button></form>'
+      : '<p class="live-note">Fil en lecture seule (réservation ou trajet annulé).</p>') +
+    '<div class="live-actions">' +
+    '<button type="button" class="btn btn-outline btn-small" id="msg-report-toggle">Signaler cette conversation</button></div>' +
+    '<div id="msg-report-box" hidden>' +
+    '<label class="field"><span class="field-label">Motif du signalement</span>' +
+    '<input type="text" id="msg-report-reason" maxlength="120" placeholder="Ex. : insultes, demande d’argent hors trajet…"></label>' +
+    '<button type="button" class="btn btn-danger btn-small" id="msg-report-send">Envoyer le signalement à l’équipe Yaaden</button>' +
+    '<p class="live-note">L’équipe Yaaden ne lit ce fil que si vous le signalez.</p></div>';
+  const listEl = document.getElementById('msg-list');
+  if (listEl) listEl.scrollTop = listEl.scrollHeight;
+  const form = document.getElementById('msg-form');
+  if (form) form.addEventListener('submit', sendThreadMessage);
+  const toggle = document.getElementById('msg-report-toggle');
+  if (toggle) toggle.addEventListener('click', function () {
+    const box = document.getElementById('msg-report-box');
+    box.hidden = !box.hidden;
+  });
+  const sendReport = document.getElementById('msg-report-send');
+  if (sendReport) sendReport.addEventListener('click', reportThread);
+}
+
+async function sendThreadMessage(e) {
+  e.preventDefault();
+  const input = document.getElementById('msg-text');
+  const text = input.value.trim();
+  if (!text) return;
+  try {
+    const res = await apiFetch('/messages', { method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ booking_id: threadState.bookingId,
+        device_id: deviceId(), text: text }) });
+    if (!res.data || !res.data.ok) {
+      toast((res.data && res.data.error) || 'Envoi impossible pour le moment.');
+      return;
+    }
+    input.value = '';
+    openThread(threadState.bookingId, threadState.title);
+  } catch (err) {
+    toast('Envoi impossible hors ligne.');
+  }
+}
+
+async function reportThread() {
+  const reason = document.getElementById('msg-report-reason').value.trim();
+  if (!reason) { toast('Indiquez le motif du signalement.'); return; }
+  try {
+    const res = await apiFetch('/messages?action=report', { method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ booking_id: threadState.bookingId,
+        device_id: deviceId(), reason: reason }) });
+    if (res.data && res.data.ok) {
+      toast('Signalement envoyé à l’équipe Yaaden. Merci.');
+      document.getElementById('msg-report-box').hidden = true;
+    } else {
+      toast((res.data && res.data.error) || 'Signalement impossible pour le moment.');
+    }
+  } catch (e) {
+    toast('Signalement impossible hors ligne.');
+  }
+}
+
+/* ---------- Passagers d'un trajet publié (conducteur) ---------- */
+async function openPassengers(rideServerId, title) {
+  threadState = { bookingId: null, title: title || 'Passagers',
+    canSend: false, asDriver: true, passengersRideId: rideServerId };
+  openThreadSheet();
+  const body = document.getElementById('thread-body');
+  body.innerHTML = '<h2 id="thread-title">' + esc(threadState.title) + '</h2>' +
+    '<p class="live-note">Chargement des passagers…</p>';
+  try {
+    await ensureDevice();
+    const res = await apiFetch('/bookings?ride_id=' +
+      encodeURIComponent(rideServerId) + '&driver_id=' +
+      encodeURIComponent(deviceId()));
+    if (!res.data || !res.data.ok) {
+      body.innerHTML = '<h2 id="thread-title">' + esc(threadState.title) + '</h2>' +
+        '<p class="live-note">' + esc((res.data && res.data.error) ||
+          'Passagers indisponibles pour le moment.') + '</p>';
+      return;
+    }
+    const list = res.data.bookings || [];
+    body.innerHTML = '<h2 id="thread-title">' + esc(threadState.title) + '</h2>' +
+      (list.length ? list.map(function (b) {
+        const fakeBooking = { serverBookingId: b.id, seats: b.seats,
+          payment: b.payment };
+        return '<div class="passenger-row">' +
+          '<strong>' + esc(b.passenger_name) + '</strong>' +
+          '<span class="live-note">' + b.seats + ' place' + (b.seats > 1 ? 's' : '') +
+          (b.passenger_verified ? ' · téléphone vérifié ✓' : '') + '</span>' +
+          paymentBoxHTML(fakeBooking, null, 'driver') +
+          '<div class="live-actions">' +
+          '<button type="button" class="btn btn-primary btn-small" data-msg-open="' +
+            esc(b.id) + '" data-msg-title="Messages — ' + esc(b.passenger_name) +
+            '" data-msg-driver="1"><svg class="ic"><use href="#i-chat"/></svg> Messages</button>' +
+          (b.passenger_phone
+            ? '<a class="btn btn-wa btn-small" href="' +
+              waLink(b.passenger_phone, 'Bonjour ' + b.passenger_name +
+                ' ! Je suis votre conducteur Yaaden.') +
+              '" target="_blank" rel="noopener"><svg class="ic"><use href="#i-wa"/></svg> WhatsApp</a>'
+            : '') +
+          '</div></div>';
+      }).join('')
+      : '<p class="live-note">Aucune réservation confirmée pour le moment.</p>');
+  } catch (e) {
+    body.innerHTML = '<h2 id="thread-title">' + esc(threadState.title) + '</h2>' +
+      '<p class="live-note">Passagers indisponibles hors ligne.</p>';
+  }
+}
+
+/* ---------- Favoris (itinéraires, sur ce téléphone) ---------- */
+function isFavorite(from, to, type) {
+  return favorites.some(function (f) {
+    return f.from === from && f.to === to && f.type === type;
+  });
+}
+function toggleFavorite(from, to, type) {
+  if (isFavorite(from, to, type)) {
+    favorites = favorites.filter(function (f) {
+      return !(f.from === from && f.to === to && f.type === type);
+    });
+    toast('Retiré des favoris.');
+  } else {
+    favorites.push({ from: from, to: to, type: type });
+    toast('Ajouté aux favoris ★');
+  }
+  saveJSON(LS_FAVORITES, favorites);
+  renderFavorites();
+}
+function renderFavorites() {
+  const box = document.getElementById('favorites-box');
+  const chips = document.getElementById('favorite-chips');
+  if (!box || !chips) return;
+  box.hidden = favorites.length === 0;
+  chips.innerHTML = favorites.map(function (f, i) {
+    return '<button type="button" class="chip" data-fav-search="' + i + '">★ ' +
+      esc(f.from) + ' → ' + esc(f.to) + '</button>';
+  }).join('');
+}
+
+/* ---------- Historique complet ---------- */
+async function loadHistory() {
+  try {
+    await ensureDevice();
+    const res = await apiFetch('/bookings?passenger_id=' +
+      encodeURIComponent(deviceId()) + '&history=1');
+    if (res.status === 200 && res.data && res.data.ok) {
+      historyBookings = res.data.bookings || [];
+    } else if (historyBookings === null) historyBookings = [];
+  } catch (e) {
+    if (historyBookings === null) historyBookings = [];
+  }
+  if (currentTab === 'history') renderMyTrips();
+}
+
+function historyHTML() {
+  const pastPublished = publishedTrips().filter(function (t) {
+    return t.status === 'cancelled' || t.date < dateFromOffset(0) ||
+      t.trip_status === 'finished';
+  });
+  let html = '<div class="section-head"><h2>Mes réservations (toutes)</h2></div>';
+  if (historyBookings === null) {
+    html += '<p class="live-note">Chargement de l’historique…</p>';
+  } else if (!historyBookings.length) {
+    html += '<div class="empty"><strong>Aucune réservation dans l’historique</strong></div>';
+  } else {
+    html += historyBookings.map(function (b) {
+      const r = b.ride || {};
+      const fakeBooking = { serverBookingId: b.id, seats: b.seats,
+        payment: b.payment };
+      return '<div class="passenger-row">' +
+        '<strong>' + esc(r.from || '?') + ' → ' + esc(r.to || '?') + '</strong>' +
+        '<span class="live-note">' + esc(r.date || '') + ' à ' + esc(r.time || '') +
+        ' · ' + b.seats + ' place' + (b.seats > 1 ? 's' : '') +
+        ' · ' + (b.status === 'cancelled' ? 'annulée' : 'confirmée') +
+        (r.driver ? ' · conducteur ' + esc(r.driver) : '') + '</span>' +
+        paymentBoxHTML(fakeBooking, r.price ? { price: r.price } : null, 'passenger') +
+        '<div class="live-actions"><button type="button" class="btn btn-outline btn-small" ' +
+        'data-msg-open="' + esc(b.id) + '" data-msg-title="Messages — ' +
+        esc((r.from || '') + ' → ' + (r.to || '')) + '">' +
+        '<svg class="ic"><use href="#i-chat"/></svg> Messages</button></div></div>';
+    }).join('');
+  }
+  html += '<div class="section-head"><h2>Mes trajets publiés terminés ou annulés</h2></div>';
+  html += pastPublished.length
+    ? pastPublished.map(function (t) { return tripCardHTML(t); }).join('')
+    : '<div class="empty"><strong>Aucun trajet terminé ou annulé</strong></div>';
+  return html;
+}
+
+/* Branchements Lot 4 (appelé par init). */
+function initLot4() {
+  renderFavorites();
+  renderNotifications();
+  renderPushStatus();
+  fetchNotifications();
+  const bell = document.getElementById('bell-btn');
+  if (bell) bell.addEventListener('click', function () {
+    showScreen('notifications');
+    fetchNotifications();
+    renderPushStatus();
+  });
+  const markAll = document.getElementById('notif-mark-all');
+  if (markAll) markAll.addEventListener('click', function () {
+    markNotificationRead(null);
+  });
+  const refresh = document.getElementById('notif-refresh');
+  if (refresh) refresh.addEventListener('click', fetchNotifications);
+  const close = document.getElementById('thread-close');
+  if (close) close.addEventListener('click', closeThreadSheet);
+  const backdrop = document.getElementById('thread-backdrop');
+  if (backdrop) backdrop.addEventListener('click', closeThreadSheet);
+  document.addEventListener('click', function (e) {
+    const notif = e.target.closest('[data-notif-id]');
+    if (notif) {
+      markNotificationRead(notif.dataset.notifId);
+      showScreen('trips');
+      return;
+    }
+    const fav = e.target.closest('[data-fav-search]');
+    if (fav) {
+      const f = favorites[Number(fav.dataset.favSearch)];
+      if (f) {
+        setSearchType(f.type || 'ville');
+        document.getElementById('from').value = f.from;
+        document.getElementById('to').value = f.to;
+        runSearch();
+      }
+      return;
+    }
+    const favToggle = e.target.closest('[data-fav-toggle]');
+    if (favToggle) {
+      toggleFavorite(favToggle.dataset.favFrom, favToggle.dataset.favTo,
+        favToggle.dataset.favType);
+      renderDetail();
+      return;
+    }
+    const pay = e.target.closest('[data-pay]');
+    if (pay) {
+      paymentTransition(pay.dataset.payBooking, pay.dataset.pay);
+      return;
+    }
+    const msg = e.target.closest('[data-msg-open]');
+    if (msg) {
+      threadState.asDriver = msg.dataset.msgDriver === '1';
+      const asDriver = threadState.asDriver;
+      openThread(msg.dataset.msgOpen, msg.dataset.msgTitle || 'Messages')
+        .then(function () { threadState.asDriver = asDriver; });
+      return;
+    }
+    const passengers = e.target.closest('[data-passengers]');
+    if (passengers) {
+      openPassengers(passengers.dataset.passengers,
+        passengers.dataset.passengersTitle || 'Passagers');
+    }
+  });
+}
+
+
 let __initDone = false;
 function init() {
   if (__initDone) return; /* ne jamais brancher les écouteurs deux fois */
@@ -2469,7 +3090,7 @@ function init() {
   /* Feuille détail */
   document.getElementById('detail-close').addEventListener('click', closeDetail);
   document.getElementById('sheet-backdrop').addEventListener('click', closeDetail);
-  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { closeDetail(); closeChat(); closeSos(); } });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { closeDetail(); closeChat(); closeSos(); closeThreadSheet(); } });
   document.getElementById('detail-body').addEventListener('click', function (e) {
     const step = e.target.closest('[data-detail-step]');
     if (step) {
@@ -2567,6 +3188,8 @@ function init() {
   } else {
     scheduleGreeting();
   }
+
+  initLot4(); /* Lot 4 : notifications, messagerie, favoris */
 
   /* Service worker (hors-ligne) */
   if ('serviceWorker' in navigator) {

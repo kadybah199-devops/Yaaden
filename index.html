@@ -63,6 +63,7 @@
     <symbol id="i-phone" viewBox="0 0 24 24"><path d="M5 4 h4 l2 5 -2.5 1.5 a12 12 0 0 0 5 5 L15 13 l5 2 v4 a2 2 0 0 1-2 2 A16 16 0 0 1 3 6 a2 2 0 0 1 2-2 Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
     <symbol id="i-chev" viewBox="0 0 24 24"><path d="M9 6 l6 6 -6 6" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 12 a8 8 0 0 1-8 8 H4 l2.3-2.7 A8 8 0 1 1 21 12 Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="9" cy="12" r="1.1" fill="currentColor"/><circle cx="12.5" cy="12" r="1.1" fill="currentColor"/><circle cx="16" cy="12" r="1.1" fill="currentColor"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16 v-5 a6 6 0 0 1 12 0 v5 l1.5 3 h-15 Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M10 21 a2.2 2.2 0 0 0 4 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
     <symbol id="i-send" viewBox="0 0 24 24"><path d="M21 3 L10 14 M21 3 L14 21 l-4-7 -7-4 Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
     <symbol id="yaa-avatar" viewBox="0 0 64 64">
       <circle cx="32" cy="32" r="30" fill="url(#yaaden-grad)"/>
@@ -93,6 +94,10 @@
       </div>
     </div>
     <span class="badge-digifind">Un service <strong>Digifind</strong></span>
+    <button type="button" class="bell-btn" id="bell-btn" aria-label="Notifications">
+      <svg class="ic"><use href="#i-bell"/></svg>
+      <span class="bell-badge" id="bell-badge" hidden>0</span>
+    </button>
   </header>
 
   <main>
@@ -163,6 +168,11 @@
         <button class="btn btn-mint btn-small" id="driver-cta-btn" type="button">Publier un trajet</button>
       </div>
 
+      <div id="favorites-box" hidden>
+        <div class="section-head"><h2>Mes favoris</h2></div>
+        <div class="chips" id="favorite-chips"></div>
+      </div>
+
       <div class="section-head">
         <h2>Trajets populaires</h2>
         <button class="link-btn" id="show-all-btn" type="button">Tout voir</button>
@@ -179,7 +189,7 @@
 
       <footer class="app-footer">
         <img src="assets/digifind-logo.svg" alt="Digifind — Transformation digitale &amp; IA" class="footer-logo">
-        <p>Yaaden · Un service de <strong>Digifind</strong><br><span class="photo-credit">Photo : rond-point de Conakry (Financial Afrik)</span></p>
+        <p>Yaaden — version 7.8 · Un service de <strong>Digifind</strong><br><a href="cgu.html">Conditions d’utilisation</a> · <a href="privacy.html">Confidentialité</a><br><span class="photo-credit">Photo : rond-point de Conakry (Financial Afrik)</span></p>
       </footer>
     </section>
 
@@ -269,6 +279,7 @@
       <div class="tabs" role="tablist">
         <button class="tab active" data-tab="bookings" role="tab" type="button">Réservations <span class="tab-count" id="count-bookings"></span></button>
         <button class="tab" data-tab="published" role="tab" type="button">Mes trajets publiés <span class="tab-count" id="count-published"></span></button>
+        <button class="tab" data-tab="history" role="tab" type="button">Historique</button>
       </div>
       <div id="my-trips" class="results"></div>
     </section>
@@ -390,9 +401,29 @@
       </div>
       <footer class="app-footer">
         <img src="assets/digifind-logo.svg" alt="Digifind — Transformation digitale &amp; IA" class="footer-logo">
-        <p>Yaaden — version 7.7<br>Un service de <strong>Digifind</strong> · <a href="privacy.html">Confidentialité</a></p>
+        <p>Yaaden — version 7.8<br>Un service de <strong>Digifind</strong> · <a href="cgu.html">Conditions d’utilisation</a> · <a href="privacy.html">Confidentialité</a></p>
       </footer>
     </section>
+    <!-- ================= ÉCRAN : NOTIFICATIONS (Lot 4) ================= -->
+    <section class="screen" id="screen-notifications">
+      <div class="page-head">
+        <h1>Notifications</h1>
+        <p>Réservations, arrivée du conducteur, messages et documents : tout est gardé ici, même sans notifications push.</p>
+      </div>
+      <div class="form-card" id="push-card">
+        <h2 class="verify-title"><svg class="ic"><use href="#i-bell"/></svg> Notifications sur ce téléphone</h2>
+        <div id="push-status"></div>
+      </div>
+      <div class="my-trip-actions">
+        <button type="button" class="btn btn-outline btn-small" id="notif-mark-all">Tout marquer comme lu</button>
+        <button type="button" class="btn btn-outline btn-small" id="notif-refresh">Actualiser</button>
+      </div>
+      <div id="notif-list" class="results" style="margin-top:14px"></div>
+      <footer class="app-footer">
+        <p>Yaaden — version 7.8<br>Un service de <strong>Digifind</strong> · <a href="cgu.html">Conditions d’utilisation</a> · <a href="privacy.html">Confidentialité</a></p>
+      </footer>
+    </section>
+
     <!-- ================= ÉCRAN : SUIVI PARTAGÉ (?suivi=) ================= -->
     <section class="screen" id="screen-suivi">
       <div class="page-head" id="suivi-body">
@@ -400,7 +431,7 @@
         <p>Chargement du suivi…</p>
       </div>
       <footer class="app-footer">
-        <p>Yaaden · Un service de <strong>Digifind</strong> · <a href="privacy.html">Confidentialité</a></p>
+        <p>Yaaden — version 7.8 · Un service de <strong>Digifind</strong> · <a href="cgu.html">Conditions d’utilisation</a> · <a href="privacy.html">Confidentialité</a></p>
       </footer>
     </section>
   </main>
@@ -454,6 +485,14 @@
     <a class="chat-wa" id="chat-wa" href="https://wa.me/224620685645?text=Bonjour%2C%20j%27ai%20besoin%20d%27aide%20sur%20Yaaden." target="_blank" rel="noopener">
       <svg class="ic"><use href="#i-wa"/></svg> Parler à une personne sur WhatsApp
     </a>
+  </div>
+
+  <!-- ====== Messagerie + passagers (Lot 4) ====== -->
+  <div class="sheet-backdrop" id="thread-backdrop" hidden></div>
+  <div class="sheet" id="thread-sheet" role="dialog" aria-modal="true" aria-labelledby="thread-title" hidden>
+    <div class="sheet-handle"></div>
+    <button class="sheet-close" id="thread-close" type="button" aria-label="Fermer"><svg class="ic"><use href="#i-x"/></svg></button>
+    <div class="sheet-body" id="thread-body"></div>
   </div>
 
   <!-- ====== SOS ====== -->

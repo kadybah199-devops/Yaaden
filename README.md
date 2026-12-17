@@ -208,3 +208,33 @@ Un service de **Digifind** — transformation digitale & IA.
 - **Base Postgres prête à brancher** (`db/`) : schéma complet, migration
   idempotente depuis le Blob, étapes d'activation dans `db/README.md`.
   Non activée : les API lisent toujours le Blob.
+
+## Nouveautés (v7.8 — Lot 4 UX et notifications)
+
+- **Centre de notifications + Web Push VAPID** (`api/notifications.js`,
+  `api/_notify.js`) : réservation confirmée/annulée, conducteur en
+  approche/arrivé, nouveau message, document expirant sous 30 jours,
+  paiement déclaré/confirmé/contesté. Abonnement push uniquement sur
+  action explicite, désabonnement propre, abonnements expirés (404/410)
+  nettoyés. Clés VAPID en variables d'environnement Vercel
+  (`VAPID_PUBLIC_KEY` exposable, `VAPID_PRIVATE_KEY` serveur uniquement,
+  `VAPID_SUBJECT`) ; sans elles, le centre fonctionne et le push est
+  « non configuré ». iOS : push seulement si la PWA est installée sur
+  l'écran d'accueil (16.4+) — dit dans l'interface.
+- **Messagerie intégrée** (`api/messages.js`) : un fil par réservation
+  confirmée, conducteur ↔ passager, historique conservé, lecture seule
+  après annulation, blocage respecté, 1000 caractères et 10 messages/min
+  maximum, signalement depuis le fil ; l'admin ne lit un fil que si un
+  signalement lié existe. Aucun téléphone dans les messages système.
+- **Paiement espèces déclaré** (`api/bookings.js?action=payment`) :
+  non effectué → déclaré par le passager → confirmé par le conducteur,
+  ou contesté ; prix par place, places et total affichés. **Yaaden
+  n'encaisse pas l'argent** ; structure prête pour un futur paiement
+  mobile, non activé.
+- **CGU** (`cgu.html`) + `privacy.html` mise à jour (push, messages,
+  paiements déclarés), liens dans l'application et les pieds de page.
+- **Favoris** (itinéraires, sur le téléphone) et **historique complet**
+  (réservations confirmées + annulées, trajets publiés terminés/annulés).
+- Stockage : tables Postgres `notifications`, `push_subscriptions`,
+  `messages` + colonnes paiement sur `bookings` (mêmes objets JSON,
+  repli Blob inchangé).

@@ -155,8 +155,14 @@
     var html = '<article class="card"><div class="item-head"><strong>' + esc(r.reason) + '</strong><span class="item-date">' + esc(fmtDate(r.created_at)) + '</span></div>';
     if (r.target_name) html += '<p class="item-line">Personne signalée : ' + esc(r.target_name) + (r.target_phone ? ' · ' + esc(r.target_phone) : '') + '</p>';
     if (r.ride_id) html += '<p class="item-line">Trajet : ' + esc(r.ride_id) + '</p>';
+    if (r.booking_id) html += '<p class="item-line">Réservation : ' + esc(r.booking_id) + '</p>';
     if (r.details) html += '<p class="item-line">' + esc(r.details) + '</p>';
-    html += '<p class="item-line">Statut : ' + esc(r.status || "open") + '</p></article>';
+    html += '<p class="item-line">Statut : ' + esc(r.status || "open") + '</p>';
+    if (r.booking_id) {
+      html += '<div class="actions"><button type="button" class="btn btn-outline btn-small" data-thread="' + esc(r.booking_id) + '">Lire le fil signalé</button></div>' +
+        '<div id="thread-' + esc(r.booking_id) + '"></div>';
+    }
+    html += '</article>';
     return html;
   }
 
@@ -246,6 +252,20 @@
           listStatus.textContent = d.ok ? "Demande supprimée." : (d.error || "Erreur.");
           load();
         }).catch(function () { listStatus.textContent = "Erreur de connexion."; });
+      return;
+    }
+    var threadBtn = e.target.closest("[data-thread]");
+    if (threadBtn) {
+      var bookingId = threadBtn.dataset.thread;
+      var box = document.getElementById("thread-" + bookingId);
+      box.innerHTML = '<p class="item-line">Chargement du fil…</p>';
+      api("/api/messages?booking_id=" + encodeURIComponent(bookingId))
+        .then(function (r) { return r.json(); }).then(function (d) {
+          if (!d.ok) { box.innerHTML = '<p class="item-line">' + esc(d.error || "Lecture impossible.") + '</p>'; return; }
+          box.innerHTML = (d.messages || []).map(function (m) {
+            return '<p class="item-line"><b>' + esc(m.sender_name) + '</b> (' + esc(m.sender_role) + ') : ' + esc(m.text) + '</p>';
+          }).join("") || '<p class="item-line">Fil vide.</p>';
+        }).catch(function () { box.innerHTML = '<p class="item-line">Erreur de connexion.</p>'; });
       return;
     }
     var delR = e.target.closest("[data-del-ride]");

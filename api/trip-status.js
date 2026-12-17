@@ -14,12 +14,12 @@
 //   passager confirmé ou l'admin — jamais pour le public ni un non-réservant.
 // GET /api/trip-status?share=<jeton> : suivi proche (aucun téléphone,
 //   aucun identifiant), jeton révocable expirant après 3 h.
-import { send, handleOptions, requireToken, adminOk, clean, readBody,
+import { send, handleOptions, requireToken, clean, readBody,
   rejectOversized, getJson, putJson, listJson, requireDevice,
   deviceHeaders, deviceSecretOk, accountIdForDevice, rateLimited,
   hashSecret, newSecret, newMeetingCode, validGuineaCoords,
   meetingCoords, destCoords, freshLocation, tripAlerts,
-  haversineKm, clearRideLocation, finiteNumber } from './_lib.js';
+  haversineKm, clearRideLocation, finiteNumber, resolveAdminActor } from './_lib.js';
 import { notifyDevice, rideLabel } from './_notify.js';
 
 const STATUSES = ['idle', 'arriving', 'arrived'];
@@ -160,7 +160,9 @@ export default async function handler(req, res) {
     };
     /* Position réservée : conducteur, passager confirmé ou admin.
        Un appareil authentifié sans réservation ne reçoit que le public. */
-    const isAdmin = adminOk(req);
+    const adminActor = await resolveAdminActor(req, t);
+    const isAdmin = !!adminActor &&
+      ['super_admin', 'moderator'].includes(adminActor.role);
     const { id: headerId, secret } = deviceHeaders(req);
     const deviceId = headerId && secret &&
       (await deviceSecretOk(headerId, secret, t)) ? headerId : null;

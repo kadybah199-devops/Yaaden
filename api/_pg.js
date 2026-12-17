@@ -202,6 +202,8 @@ ALTER TABLE bookings ADD COLUMN IF NOT EXISTS payment_status TEXT NOT NULL DEFAU
 ALTER TABLE bookings ADD COLUMN IF NOT EXISTS payment_method TEXT NOT NULL DEFAULT 'cash';
 ALTER TABLE bookings ADD COLUMN IF NOT EXISTS payment_amount_gnf INTEGER;
 ALTER TABLE bookings ADD COLUMN IF NOT EXISTS payment_price_per_seat_gnf INTEGER;
+ALTER TABLE driver_profiles ADD COLUMN IF NOT EXISTS insurance_company TEXT NOT NULL DEFAULT '';
+ALTER TABLE driver_profiles ADD COLUMN IF NOT EXISTS insurance_policy_number TEXT NOT NULL DEFAULT '';
 CREATE TABLE IF NOT EXISTS kv_store (
   pathname TEXT PRIMARY KEY, data JSONB NOT NULL,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now());

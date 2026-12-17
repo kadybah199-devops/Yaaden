@@ -12,13 +12,14 @@
 //   paiement espèces déclaré/confirmé/contesté (Lot 4, voir plus bas).
 //   Yaaden n'encaisse pas l'argent : le passager paie le conducteur en
 //   main propre, l'application ne fait que suivre l'état déclaré.
-import { send, handleOptions, requireToken, adminOk, clean, newId, readBody,
+import { send, handleOptions, requireToken, clean, newId, readBody,
   rejectOversized, validPhone,
   getJson, putJson, listJson, todayISO,
   requireDevice, rateLimited, clientIp, logAdmin,
   accountFromSession, accountIdForDevice, driverKey, blockedDriverKeys,
   pgEnabled, withTransaction, lockRide, lockBooking,
-  newMeetingCode, meetingCoords, destCoords } from './_lib.js';
+  newMeetingCode, meetingCoords, destCoords, resolveAdminActor,
+  activeBan, platformSettings } from './_lib.js';
 import { notifyDevice, addSystemMessage, rideLabel } from './_notify.js';
 
 const MAX = { id: 60, name: 80, phone: 30 };
@@ -266,7 +267,7 @@ export default async function handler(req, res) {
         }
         const ride = await getJson('rides/' + rideId + '.json', t);
         if (!ride) return send(res, 404, { ok: false, error: 'Trajet introuvable.' });
-        if (!adminOk(req)) {
+        if (!(await resolveAdminActor(req, t))) {
           if (!(await requireDevice(req, res, driverId, t))) return;
           const myAccount = await accountIdForDevice(driverId, t);
           if (ride.driver_id !== driverId &&
@@ -282,7 +283,7 @@ export default async function handler(req, res) {
       if (!passengerId) {
         return send(res, 400, { ok: false, error: 'Indiquez passenger_id ou ride_id.' });
       }
-      const isAdminList = adminOk(req);
+      const isAdminList = !!(await resolveAdminActor(req, t));
       if (!isAdminList && !(await requireDevice(req, res, passengerId, t))) return;
       const all = await listJson('bookings/', t);
       /* Réservations de l'appareil + celles du compte lié (autre appareil). */
@@ -351,6 +352,11 @@ export default async function handler(req, res) {
       }
     }
     if (!(await requireDevice(req, res, passengerId, t))) return;
+    if (await activeBan(passengerId, t)) {
+      return send(res, 403, { ok: false,
+        error: 'Votre compte est suspendu par l’équipe Yaaden. Contactez le support.',
+        code: 'banned' });
+    }
     if (rateLimited('book:' + passengerId, 10, 60 * 60 * 1000) ||
         rateLimited('book-ip:' + clientIp(req), 30, 60 * 60 * 1000)) {
       return send(res, 429, { ok: false, error: 'Trop de réservations. Réessayez plus tard.' });
@@ -376,7 +382,7 @@ export default async function handler(req, res) {
     if (mine.some((x) => x.ride_id === rideId)) {
       return send(res, 409, { ok: false, error: 'Vous avez déjà une réservation sur ce trajet.', code: 'duplicate_booking' });
     }
-    if (mine.length >= MAX_ACTIVE_BOOKINGS) {
+    if (mine.length >= (await platformSettings(t)).max_active_bookings) {
       return send(res, 429, { ok: false, error: 'Trop de réservations actives. Annulez-en une avant de réserver à nouveau.' });
     }
     const takenBefore = all
@@ -489,7 +495,9 @@ export default async function handler(req, res) {
     if (!booking) return send(res, 404, { ok: false, error: 'Réservation introuvable.' });
     const b = readBody(req);
     const passengerId = clean(b.passenger_id, MAX.id);
-    const isAdmin = adminOk(req);
+    const adminActor = await resolveAdminActor(req, t);
+    const isAdmin = !!adminActor &&
+      ['super_admin', 'moderator'].includes(adminActor.role);
     if (!isAdmin) {
       if (!passengerId) {
         return send(res, 403, { ok: false, error: 'Seul le passager peut annuler cette réservation.' });
@@ -512,7 +520,7 @@ export default async function handler(req, res) {
       if (ride && ride.status === 'active') {
         await syncSeatsLeft(ride, t);
       }
-      if (isAdmin) await logAdmin('booking_cancelled', { booking_id: id, ride_id: booking.ride_id }, t);
+      if (isAdmin) await logAdmin('booking_cancelled', { booking_id: id, ride_id: booking.ride_id }, t, adminActor);
       /* Lot 4 : prévenir l'autre partie (centre + push + fil). */
       await addSystemMessage(booking,
         'Réservation annulée' + (isAdmin ? ' par l’équipe Yaaden' : ' par le passager') +

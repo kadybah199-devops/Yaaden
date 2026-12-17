@@ -7,7 +7,7 @@
 // DELETE /api/devices?device_id=<id> (code admin) : réinitialise le secret
 //   (appareil perdu, stockage effacé, suspicion d'usurpation). L'appareil
 //   pourra alors réclamer un nouveau secret au prochain lancement.
-import { send, handleOptions, requireToken, requireAdmin, clean, readBody,
+import { send, handleOptions, requireToken, requireAdminRole, clean, readBody,
   rejectOversized, validId, getJson, putJson, delBlob,
   hashSecret, newSecret, rateLimited, clientIp, logAdmin } from './_lib.js';
 
@@ -45,7 +45,8 @@ export default async function handler(req, res) {
   }
 
   if (req.method === 'DELETE') {
-    if (!requireAdmin(req, res)) return;
+    const actor = await requireAdminRole(req, res, t, ['super_admin', 'moderator']);
+    if (!actor) return;
     const q = req.query || {};
     const deviceId = clean(q.device_id, 60);
     if (!validId(deviceId)) {
@@ -53,7 +54,7 @@ export default async function handler(req, res) {
     }
     try {
       await delBlob('devices/' + deviceId + '.json', t);
-      await logAdmin('device_secret_reset', { device_id: deviceId }, t);
+      await logAdmin('device_secret_reset', { device_id: deviceId }, t, actor);
       return send(res, 200, { ok: true });
     } catch (e) {
       console.error('devices: réinitialisation impossible', e);

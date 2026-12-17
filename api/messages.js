@@ -15,10 +15,10 @@
 //   details?} : signalement depuis le fil (ouvre la lecture admin du fil).
 // Aucun numéro de téléphone n'est exposé par les messages (les messages
 // système n'en contiennent jamais ; le WhatsApp reste un choix séparé).
-import { send, handleOptions, requireToken, adminOk, clean, newId,
+import { send, handleOptions, requireToken, clean, newId,
   readBody, rejectOversized, validId, getJson, putJson, listJson,
   requireDevice, rateLimited, clientIp, accountIdForDevice,
-  driverKey, blockedDriverKeys } from './_lib.js';
+  driverKey, blockedDriverKeys, resolveAdminActor } from './_lib.js';
 import { notifyDevice, rideLabel } from './_notify.js';
 
 const MAX_TEXT = 1000;
@@ -93,7 +93,8 @@ export default async function handler(req, res) {
     if (!loaded) return;
     const { booking, ride } = loaded;
 
-    if (adminOk(req)) {
+    const adminActor = await resolveAdminActor(req, t);
+    if (adminActor && ['super_admin', 'moderator'].includes(adminActor.role)) {
       /* Admin : lecture seulement si un signalement lié existe. */
       const reports = await listJson('reports/', t);
       const linked = reports.some((r) => r && r.booking_id === bookingId);

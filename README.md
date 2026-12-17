@@ -19,6 +19,27 @@ Un service de **Digifind** — transformation digitale & IA.
 - **Paiement** : espèces ou Orange Money, directement entre passager et conducteur.
 - **PWA installable** : manifest + service worker, fonctionne hors connexion après la première visite.
 
+## Nouveautés (v7.4 — Lot 1 sécurité)
+
+- **Jeton secret d'appareil** : chaque téléphone reçoit un secret généré par
+  le serveur (stocké haché), exigé pour publier, réserver, annuler et
+  signaler l'arrivée. Connaître l'identifiant d'un autre utilisateur ne
+  suffit plus à agir à sa place. Migration douce : au premier lancement,
+  l'appareil réclame son jeton et conserve son statut (vérification
+  comprise) ; l'admin peut réinitialiser un jeton (DELETE /api/devices).
+- **Téléphone du conducteur protégé** : la liste publique n'expose plus ni
+  l'identifiant ni le téléphone du conducteur ; le téléphone n'apparaît
+  qu'après réservation confirmée (ou pour le conducteur et l'admin).
+- **Re-revue obligatoire** : changer de plaque (ou d'identité) après
+  vérification repasse la demande en attente et bloque la publication.
+- **Réservations fiables** : anti-doublon, limitation de débit, plafond de
+  réservations actives, annulations idempotentes, places recalculées
+  depuis les réservations avec contrôle anti-survente après écriture.
+  Limite restante : sans transaction (Blob JSON), une fenêtre de course
+  très étroite subsiste sur la dernière place ; la garantie complète
+  viendra avec la vraie base de données (Lot 2).
+- **Journal admin minimal** des décisions sensibles.
+
 ## Nouveautés (v7.1 — responsive)
 
 - **L'appli prend tout l'écran** : la colonne de 520 px centrée est

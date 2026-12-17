@@ -16,6 +16,7 @@ const LS_CHAT_SEEN = 'yaaden_chat_seen_v1';
 const LS_STATUS = 'yaaden_trip_status_v1';
 const LS_VERIFY = 'yaaden_verification_v1';
 const LS_DEVICE = 'yaaden_device_id_v1';
+const LS_SECRET = 'yaaden_device_secret_v1';
 /* API du backend partagé (adresse absolue : l'appli Android appelle le site). */
 const API_BASE = 'https://yaaden.vercel.app/api';
 /* WhatsApp d'assistance Yaaden (équipe Digifind à Conakry). */
@@ -135,13 +136,62 @@ function deviceId() {
   }
   return id;
 }
-/* Appel API avec délai (9 s) ; renvoie {status, data} ou lève une erreur. */
+/* Jeton secret de cet appareil (Lot 1 sécurité) : généré par le serveur,
+   conservé sur le téléphone, exigé pour publier, réserver, annuler et
+   signaler l'arrivée. Connaître le seul identifiant d'un autre utilisateur
+   ne permet plus d'agir à sa place. */
+function deviceSecret() {
+  try { return localStorage.getItem(LS_SECRET); } catch (e) { return null; }
+}
+let ensuringDevice = null;
+async function ensureDevice() {
+  if (deviceSecret()) return true;
+  if (ensuringDevice) return ensuringDevice;
+  ensuringDevice = (async function () {
+    try {
+      const res = await apiFetch('/devices', { method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ device_id: deviceId() }) });
+      if (res.data && res.data.ok && res.data.secret) {
+        try { localStorage.setItem(LS_SECRET, res.data.secret); } catch (e) {}
+        return true;
+      }
+      if (res.status === 409) {
+        /* Un jeton existe déjà pour cet identifiant mais ce téléphone ne le
+           possède pas (stockage effacé ou usurpation) : on repart sur une
+           identité d'appareil neuve. Le statut vérifié éventuel devra être
+           redemandé ; l'équipe peut aussi réinitialiser le jeton. */
+        const id = 'dev-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+        try { localStorage.setItem(LS_DEVICE, id); } catch (e) {}
+        verification = null; serverVerification = null;
+        saveJSON(LS_VERIFY, null);
+        const res2 = await apiFetch('/devices', { method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ device_id: id }) });
+        if (res2.data && res2.data.ok && res2.data.secret) {
+          try { localStorage.setItem(LS_SECRET, res2.data.secret); } catch (e) {}
+          return true;
+        }
+      }
+    } catch (e) { /* hors ligne : nouvel essai au prochain rafraîchissement */ }
+    return false;
+  })();
+  const ok = await ensuringDevice;
+  ensuringDevice = null;
+  return ok;
+}
+/* Appel API avec délai (9 s) ; renvoie {status, data} ou lève une erreur.
+   Les en-têtes d'appareil authentifient les actions sensibles. */
 async function apiFetch(path, opts) {
   if (typeof fetch !== 'function') throw new Error('fetch indisponible');
   const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 9000) : null;
+  const o = Object.assign({}, opts || {});
+  o.headers = Object.assign({}, o.headers || {}, { 'x-device-id': deviceId() });
+  const secret = deviceSecret();
+  if (secret) o.headers['x-device-secret'] = secret;
   try {
-    const res = await fetch(API_BASE + path, Object.assign({}, opts || {}, ctrl ? { signal: ctrl.signal } : {}));
+    const res = await fetch(API_BASE + path, Object.assign(o, ctrl ? { signal: ctrl.signal } : {}));
     let data = {};
     try { data = await res.json(); } catch (e) { data = {}; }
     return { status: res.status, data: data };
@@ -154,9 +204,9 @@ function mapServerRide(r) {
     type: r.type, from: r.from, to: r.to, date: r.date, time: r.time,
     price: r.price, seats: r.seats, seatsLeftServer: r.seats_left,
     driver: r.driver, rating: null, trips: 0,
-    car: r.car || 'Véhicule non précisé', phone: r.phone,
+    car: r.car || 'Véhicule non précisé', phone: r.phone || '',
     options: r.options || [], meeting: r.meeting || '', desc: r.desc || '',
-    mine: r.driver_id === deviceId(), verified: !!r.verified, plate: r.plate || '',
+    mine: !!r.mine, verified: !!r.verified, plate: r.plate || '',
     trip_status: r.trip_status || 'idle', status: r.status || 'active'
   };
 }
@@ -211,6 +261,7 @@ async function refreshServer() {
   if (refreshing) return;
   refreshing = true;
   try {
+    await ensureDevice();
     const ridesRes = await apiFetch('/rides');
     if (ridesRes.status === 200 && ridesRes.data.ok) {
       serverRides = ridesRes.data.rides || [];
@@ -652,7 +703,9 @@ function renderMyTrips() {
       return '<div>' + tripCardHTML(trip) +
         arrivalStatusHTML(trip) +
         '<div class="my-trip-actions">' +
-          '<a class="btn btn-wa btn-small" href="' + waLink(trip.phone, msg) + '" target="_blank" rel="noopener"><svg class="ic"><use href="#i-wa"/></svg> WhatsApp</a>' +
+          (trip.phone
+            ? '<a class="btn btn-wa btn-small" href="' + waLink(trip.phone, msg) + '" target="_blank" rel="noopener"><svg class="ic"><use href="#i-wa"/></svg> WhatsApp</a>'
+            : '') +
           '<button type="button" class="btn btn-danger btn-small" data-cancel-booking="' + esc(b.id) + '">Annuler</button>' +
         '</div></div>';
     }).join('');
@@ -715,7 +768,9 @@ function renderDetail() {
     '<div class="detail-driver">' + avatarHTML(trip.driver) +
       '<div class="driver-info"><div class="driver-name">' + esc(trip.driver) + '</div>' +
       '<div class="driver-sub">' + esc(trip.car) + '</div></div>' +
-      '<a class="btn btn-wa btn-small" href="' + waLink(trip.phone, msg) + '" target="_blank" rel="noopener"><svg class="ic"><use href="#i-wa"/></svg> WhatsApp</a>' +
+      (trip.phone
+        ? '<a class="btn btn-wa btn-small" href="' + waLink(trip.phone, msg) + '" target="_blank" rel="noopener"><svg class="ic"><use href="#i-wa"/></svg> WhatsApp</a>'
+        : '<span class="driver-sub" style="max-width:130px;text-align:right">Contact WhatsApp après réservation</span>') +
     '</div>' +
     '<div class="detail-grid">' +
       '<div class="detail-cell"><div class="lbl">Prix par place</div><div class="val">' + esc(fmtGNF(trip.price)) + '</div></div>' +
@@ -767,6 +822,7 @@ async function confirmBooking() {
       return;
     }
     try {
+      await ensureDevice();
       const res = await apiFetch('/bookings', { method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ride_id: trip.serverId, passenger_id: deviceId(),
@@ -866,7 +922,7 @@ const YAA_KB = [
   { keys:['prix','tarif','cout','combien','cher'], answer:'En ville à Conakry : 10 000 à 25 000 GNF par place, comme le taxi en commun — mais sans la longue attente au bord de la route. Entre villes, par exemple Conakry → Kindia dès 120 000 GNF.' },
   { keys:['en ville','conakry','quartier','heures de pointe','pointe','kipe','bambeto','kaloum','cosa','matoto','ratoma'], answer:'Oui, Yaaden couvre aussi Conakry ! Choisissez « En ville · Conakry » dans la recherche pour trouver des places entre quartiers : Kipé, Cosa, Bambéto, Kaloum… C\u2019est idéal aux heures de pointe, de 7h à 9h et de 17h à 19h.' },
   { keys:['entre villes','long trajet','voyage','kindia','labe','kankan','mamou','boke','voyager'], answer:'Pour les longs trajets, choisissez « Entre villes » : Conakry → Kindia, Labé, Kankan, Mamou, Boké et plus. Les conducteurs partent avec des places libres — réservez la vôtre.' },
-  { keys:['contacter','joindre','parler au conducteur','numero','telephone conducteur','whatsapp conducteur'], answer:'Pour joindre un conducteur : ouvrez la fiche de son trajet et touchez le bouton WhatsApp. Vous pouvez lui écrire avant même de réserver.' },
+  { keys:['contacter','joindre','parler au conducteur','numero','telephone conducteur','whatsapp conducteur'], answer:'Pour joindre un conducteur : réservez d\u2019abord votre place, puis le bouton WhatsApp apparaît sur la fiche du trajet et dans « Mes trajets ». Le numéro du conducteur n\u2019est partagé qu\u2019avec ses passagers réservés.' },
   { keys:['securite','sur','confiance','dangereux','risque','arnaque'], answer:'Regardez le badge « Vérifié » sur la carte du trajet : il veut dire que la pièce d\u2019identité et le permis du conducteur ont été contrôlés par l\u2019équipe Yaaden. Vérifiez aussi sa note, son nombre de trajets et sa plaque, et échangez sur WhatsApp avant le départ. En cas de problème, écrivez à l\u2019équipe Yaaden sur WhatsApp avec le bouton vert ci-dessous.' },
   { keys:['verifi','verifier','identite','piece','permis','badge'], answer:'Pour devenir conducteur vérifié : allez dans « Profil », section « Vérification conducteur », puis envoyez la photo de votre pièce d\u2019identité et un selfie. L\u2019équipe Yaaden contrôle vos documents sous 24 h. Une fois vérifié, vous pouvez publier des trajets : ils affichent le badge « Vérifié », visible par tous. Côté passager, vous pouvez aussi filtrer la recherche sur « Conducteurs vérifiés ».' },
   { keys:['arrive','arrivee','ou est','pres de moi','a cote','geolocalisation','position','pret'], answer:'Touchez « Voitures près de moi » sur l\u2019accueil : Yaaden utilise votre position pour montrer les départs proches de vous. Et quand vous avez réservé, le conducteur signale « J\u2019arrive » puis « Je suis arrivé » : vous le voyez dans « Mes trajets ». Vous pouvez aussi lui écrire sur WhatsApp pour savoir où il en est.' },
@@ -1216,6 +1272,7 @@ function init() {
       desc: document.getElementById('pub-desc').value.trim()
     };
     try {
+      await ensureDevice();
       const res = await apiFetch('/rides', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ driver_id: deviceId(), driver: trip.driver, phone: trip.phone,
           type: trip.type, from: trip.from, to: trip.to, date: trip.date, time: trip.time,
@@ -1277,6 +1334,7 @@ function init() {
     verification = { status:'pending', plate: plate, idDoc: idInput._data, selfie: selfieInput._data, at: new Date().toISOString() };
     // La demande part aussi au serveur (visible par l'équipe sur la page admin).
     try {
+      await ensureDevice();
       const res = await apiFetch('/verifications', { method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ driver_id: deviceId(), driver_name: profile.name,

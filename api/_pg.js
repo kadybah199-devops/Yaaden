@@ -167,6 +167,41 @@ CREATE TABLE IF NOT EXISTS audit_log (
   action TEXT NOT NULL, details JSONB NOT NULL DEFAULT '{}'::jsonb,
   data JSONB NOT NULL DEFAULT '{}'::jsonb);
 CREATE INDEX IF NOT EXISTS idx_audit_at ON audit_log(at DESC);
+CREATE TABLE IF NOT EXISTS notifications (
+  id TEXT PRIMARY KEY, device_id TEXT NOT NULL,
+  account_id TEXT REFERENCES accounts(id) ON DELETE SET NULL,
+  type TEXT NOT NULL DEFAULT 'info', title TEXT NOT NULL,
+  body TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '/',
+  ride_id TEXT REFERENCES rides(id) ON DELETE SET NULL,
+  booking_id TEXT REFERENCES bookings(id) ON DELETE SET NULL,
+  dedupe_key TEXT, read_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  data JSONB NOT NULL DEFAULT '{}'::jsonb);
+CREATE INDEX IF NOT EXISTS idx_notifications_device ON notifications(device_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_notifications_account ON notifications(account_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+  id TEXT PRIMARY KEY, device_id TEXT NOT NULL,
+  account_id TEXT REFERENCES accounts(id) ON DELETE SET NULL,
+  endpoint TEXT NOT NULL UNIQUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  data JSONB NOT NULL DEFAULT '{}'::jsonb);
+CREATE INDEX IF NOT EXISTS idx_push_subs_device ON push_subscriptions(device_id);
+CREATE INDEX IF NOT EXISTS idx_push_subs_account ON push_subscriptions(account_id);
+CREATE TABLE IF NOT EXISTS messages (
+  id TEXT PRIMARY KEY,
+  booking_id TEXT REFERENCES bookings(id) ON DELETE SET NULL,
+  ride_id TEXT REFERENCES rides(id) ON DELETE SET NULL,
+  sender_role TEXT NOT NULL CHECK (sender_role IN ('driver','passenger','system')),
+  sender_name TEXT NOT NULL DEFAULT '', text TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  data JSONB NOT NULL DEFAULT '{}'::jsonb);
+CREATE INDEX IF NOT EXISTS idx_messages_booking ON messages(booking_id, created_at);
+ALTER TABLE reports ADD COLUMN IF NOT EXISTS booking_id TEXT REFERENCES bookings(id) ON DELETE SET NULL;
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS payment_status TEXT NOT NULL DEFAULT 'unpaid';
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS payment_method TEXT NOT NULL DEFAULT 'cash';
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS payment_amount_gnf INTEGER;
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS payment_price_per_seat_gnf INTEGER;
 CREATE TABLE IF NOT EXISTS kv_store (
   pathname TEXT PRIMARY KEY, data JSONB NOT NULL,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
@@ -190,20 +225,56 @@ export function ensureSchema() {
 }
 
 /* ---------- Transactions ---------- */
+/* Effets de bord différés (Lot 4 : notifications, messages système) :
+   enregistrés pendant une transaction, exécutés après le COMMIT, hors
+   transaction — un envoi push lent ne doit jamais tenir le verrou du
+   trajet, et la notification ne doit pas exister si la réservation
+   échoue (ROLLBACK = file jetée). */
+const deferredByClient = new WeakMap();
+
+export function inTransaction() {
+  return !!txContext.getStore();
+}
+
+export function deferAfterCommit(fn) {
+  const client = txContext.getStore();
+  if (!client) return false;
+  const queue = deferredByClient.get(client) || [];
+  queue.push(fn);
+  deferredByClient.set(client, queue);
+  return true;
+}
+
 export async function withTransaction(fn) {
   await ensureSchema();
   const client = await getPool().connect();
+  let result;
+  let queue = [];
   try {
     await client.query('BEGIN');
-    const result = await txContext.run(client, fn);
+    result = await txContext.run(client, fn);
     await client.query('COMMIT');
-    return result;
+    queue = deferredByClient.get(client) || [];
+    deferredByClient.delete(client);
   } catch (e) {
+    deferredByClient.delete(client);
     await client.query('ROLLBACK').catch(() => {});
     throw e;
   } finally {
     client.release();
   }
+  /* Après COMMIT et libération de la connexion : notifications/messages
+     système, sans tenir ni le verrou ni une connexion du pool. Petite
+     pause d'abord : laisser une transaction concurrente (dernière place)
+     se terminer sans entrelacer ses requêtes avec celles des
+     notifications — la réponse au client est déjà partie. */
+  if (queue.length) await new Promise((r) => setTimeout(r, 300));
+  for (const task of queue) {
+    try { await task(); } catch (e) {
+      console.error('pg: effet différé impossible', e && e.message);
+    }
+  }
+  return result;
 }
 
 /* Verrou exclusif sur la ligne du trajet (à appeler en transaction) :
@@ -232,6 +303,9 @@ const TABLES = {
   'reports/': { table: 'reports', pk: 'id' },
   'ratings/': { table: 'ratings', pk: 'booking_id' },
   'audit/': { table: 'audit_log', pk: 'id' },
+  'notifications/': { table: 'notifications', pk: 'id' },
+  'push-subs/': { table: 'push_subscriptions', pk: 'id' },
+  'messages/': { table: 'messages', pk: 'id' },
 };
 
 function parsePath(pathname) {
@@ -304,10 +378,16 @@ function typedColumns(table, key, o) {
       passenger_verified: !!o.passenger_verified, seats: o.seats,
       status: o.status || 'confirmed',
       cancelled_reason: o.cancelled_reason || null,
+      payment_status: (o.payment && o.payment.status) || 'unpaid',
+      payment_method: (o.payment && o.payment.method) || 'cash',
+      payment_amount_gnf: (o.payment && o.payment.amount_gnf) || null,
+      payment_price_per_seat_gnf:
+        (o.payment && o.payment.price_per_seat_gnf) || null,
       created_at: ts(o.created_at) };
     case 'reports': return {
       id: o.id || key, reporter_id: o.reporter_id,
       account_id: o.account_id || null, ride_id: o.ride_id || null,
+      booking_id: o.booking_id || null,
       target_driver_key: o.target_driver_key || null,
       target_name: o.target_name || '', target_phone: o.target_phone || '',
       reason: o.reason || '', details: o.details || '',
@@ -318,6 +398,25 @@ function typedColumns(table, key, o) {
       passenger_id: o.passenger_id, account_id: o.account_id || null,
       first_name: o.first_name || 'Passager', stars: o.stars,
       comment: o.comment || '', created_at: ts(o.created_at) };
+    case 'notifications': return {
+      id: o.id || key, device_id: o.device_id,
+      account_id: o.account_id || null, type: o.type || 'info',
+      title: o.title || '', body: o.body || '', url: o.url || '/',
+      ride_id: o.ride_id || null, booking_id: o.booking_id || null,
+      dedupe_key: o.dedupe_key || null, read_at: o.read_at || null,
+      created_at: ts(o.created_at) };
+    case 'push_subscriptions': return {
+      id: o.id || key, device_id: o.device_id,
+      account_id: o.account_id || null, endpoint: o.endpoint,
+      created_at: ts(o.created_at),
+      updated_at: o.updated_at || ts(o.created_at) };
+    case 'messages': return {
+      /* Clé = <booking_id>/<message_id> : unique par fil. */
+      id: key, booking_id: o.booking_id || null,
+      ride_id: o.ride_id || null,
+      sender_role: o.sender_role || 'system',
+      sender_name: o.sender_name || '', text: o.text || '',
+      created_at: ts(o.created_at) };
     case 'audit_log': return {
       id: o.id || key, at: ts(o.at), action: o.action || '',
       details: JSON.stringify(o.details || {}) };
@@ -345,9 +444,14 @@ async function sanitizeAccountRef(table, cols) {
   }
   /* Références trajet/réservation d'objets anciens ou orphelins :
      neutralisées dans les colonnes typées, objet JSON conservé. */
-  if ((table === 'reports' || table === 'ratings') && cols.ride_id) {
+  if ((table === 'reports' || table === 'ratings' ||
+       table === 'notifications' || table === 'messages') && cols.ride_id) {
     const r = await query('SELECT 1 FROM rides WHERE id = $1', [cols.ride_id]);
     if (!r.rows.length) cols.ride_id = null;
+  }
+  if ((table === 'notifications' || table === 'messages' || table === 'reports') && cols.booking_id) {
+    const r = await query('SELECT 1 FROM bookings WHERE id = $1', [cols.booking_id]);
+    if (!r.rows.length) cols.booking_id = null;
   }
 }
 
@@ -450,15 +554,30 @@ export async function pgListJson(prefix) {
       device_id, blocked, _pathname: 'blocks/' + device_id + '.json',
     }));
   }
-  const def = TABLES[prefix];
+  let def = TABLES[prefix];
+  let subPrefix = null;
+  if (!def) {
+    for (const [tablePrefix, tableDef] of Object.entries(TABLES)) {
+      if (prefix.startsWith(tablePrefix)) {
+        def = tableDef;
+        subPrefix = prefix.slice(tablePrefix.length);
+        break;
+      }
+    }
+  }
   if (!def) {
     const r = await query(
       'SELECT pathname, data FROM kv_store WHERE pathname LIKE $1', [prefix + '%']);
     return r.rows.map((row) => ({ ...row.data, _pathname: row.pathname }));
   }
-  const r = await query(`SELECT ${def.pk} AS pk, data FROM ${def.table}`);
+  const r = subPrefix
+    ? await query(
+        `SELECT ${def.pk} AS pk, data FROM ${def.table} WHERE ${def.pk} LIKE $1`,
+        [subPrefix + '%'])
+    : await query(`SELECT ${def.pk} AS pk, data FROM ${def.table}`);
+  const tablePrefix = Object.keys(TABLES).find((k) => TABLES[k] === def);
   const out = r.rows.map((row) => ({
-    ...row.data, _pathname: prefix + row.pk + '.json',
+    ...row.data, _pathname: tablePrefix + row.pk + '.json',
   }));
   out.sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
   return out;
@@ -469,7 +588,8 @@ export async function pgCounts() {
   await ensureSchema();
   const tables = ['accounts', 'devices', 'sessions', 'otp_codes',
     'driver_profiles', 'driver_documents', 'vehicles', 'rides',
-    'bookings', 'reports', 'blocks', 'ratings', 'audit_log', 'kv_store'];
+    'bookings', 'reports', 'blocks', 'ratings', 'audit_log',
+    'notifications', 'push_subscriptions', 'messages', 'kv_store'];
   const counts = {};
   for (const table of tables) {
     const r = await query(`SELECT COUNT(*)::int AS n FROM ${table}`);

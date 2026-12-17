@@ -4,14 +4,14 @@
 import { list, get, put, del } from '@vercel/blob';
 import { pgEnabled, pgGetJson, pgPutJson, pgDel, pgListJson } from './_pg.js';
 export { withTransaction, lockRide, lockBooking, pgEnabled } from './_pg.js';
-import { createHash, createHmac, timingSafeEqual, randomBytes, randomInt } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual, randomBytes, randomInt, scryptSync } from 'node:crypto';
 
 /* CORS : l'application Android (Capacitor) appelle ces API depuis une autre
    origine que yaaden.vercel.app, donc on autorise toutes les origines. */
 export function setCors(res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-admin-code, x-device-id, x-device-secret, x-session-token');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-admin-code, x-admin-session, x-device-id, x-device-secret, x-session-token');
 }
 
 export function send(res, status, obj) {
@@ -270,14 +270,18 @@ export function rateLimited(key, max, windowMs) {
 /* ---------- Journal minimal des décisions admin ----------
    Une entrée par décision sensible (audit/<horodatage>-<id>.json).
    Jamais exposé publiquement ; lecture via le magasin uniquement. */
-export async function logAdmin(action, details, t) {
+export async function logAdmin(action, details, t, actor, before, after) {
   try {
     const id = Date.now().toString(36) + '-' + randomBytes(4).toString('hex');
     await putJson('audit/' + id + '.json', {
       id,
       at: new Date().toISOString(),
       action,
+      actor: actor ? { id: actor.id || null, username: actor.username || null,
+        role: actor.role || null, via: actor.via || null } : null,
       details: details || {},
+      before: before === undefined ? null : before,
+      after: after === undefined ? null : after,
     }, t);
   } catch (e) { /* le journal ne doit jamais bloquer l'action admin */ }
 }
@@ -589,4 +593,129 @@ export function clearRideLocation(ride) {
   delete ride.driver_location;
   delete ride.prev_location;
   return ride;
+}
+
+
+/* ---------- Lot 5 : comptes admin, rôles, sessions ----------
+   Rôles : super_admin (tout), moderator (décisions, signalements,
+   blocages, annulations), support (lecture seule, données masquées).
+   Comptes stockés admin-users/<id>.json, mot de passe haché scrypt
+   (jamais en clair), sessions admin-sessions/<empreinte>.json,
+   expiration 12 h. Le code admin historique (ADMIN_CODE) reste un
+   moyen de secours super-admin documenté : il sert à créer le premier
+   compte puis ne doit plus être l'usage quotidien. */
+export const ADMIN_ROLES = ['super_admin', 'moderator', 'support'];
+export const ADMIN_SESSION_MS = 12 * 60 * 60 * 1000;
+
+export function hashPassword(password) {
+  const salt = randomBytes(16).toString('hex');
+  const hash = scryptSync(String(password), salt, 64).toString('hex');
+  return { salt, hash, algo: 'scrypt' };
+}
+
+export function passwordOk(password, rec) {
+  if (!rec || !rec.salt || !rec.hash) return false;
+  try {
+    const hash = scryptSync(String(password), rec.salt, 64);
+    const expected = Buffer.from(rec.hash, 'hex');
+    return hash.length === expected.length && timingSafeEqual(hash, expected);
+  } catch (e) { return false; }
+}
+
+/* Acteur admin de la requête : session de compte, ou code de secours.
+   Renvoie {id, username, role, via} ou null. Ne répond pas. */
+export async function resolveAdminActor(req, t) {
+  const tok = req.headers && req.headers['x-admin-session'];
+  if (typeof tok === 'string' && tok.length >= 32) {
+    const sess = await getJson('admin-sessions/' + hashSecret(tok) + '.json', t);
+    if (sess && sess.admin_id &&
+        !(sess.expires_at && sess.expires_at < new Date().toISOString())) {
+      const user = await getJson('admin-users/' + sess.admin_id + '.json', t);
+      if (user && user.active !== false && ADMIN_ROLES.includes(user.role)) {
+        return { id: user.id, username: user.username, role: user.role, via: 'session' };
+      }
+    }
+    return null;
+  }
+  if (adminOk(req)) {
+    return { id: 'legacy-code', username: 'code-de-secours', role: 'super_admin', via: 'legacy_code' };
+  }
+  return null;
+}
+
+/* Exige un acteur admin avec un rôle autorisé. Répond 401 (non connecté
+   ou session expirée) ou 403 (rôle insuffisant) et renvoie null ;
+   sinon renvoie l'acteur. Frein anti-force-brute partagé avec le code. */
+export async function requireAdminRole(req, res, t, roles) {
+  const ip = clientIp(req);
+  const now = Date.now();
+  const rec = adminFailures.get(ip);
+  if (rec && rec.count >= 5 && now - rec.first < 10 * 60 * 1000) {
+    send(res, 429, { ok: false, error: 'Trop de tentatives. Réessayez dans quelques minutes.' });
+    return null;
+  }
+  const actor = await resolveAdminActor(req, t);
+  if (!actor) {
+    if (!rec || now - rec.first >= 10 * 60 * 1000) adminFailures.set(ip, { count: 1, first: now });
+    else rec.count += 1;
+    send(res, 401, { ok: false, error: 'Connexion admin requise ou session expirée.', code: 'admin_auth_required' });
+    return null;
+  }
+  adminFailures.delete(ip);
+  if (roles && !roles.includes(actor.role)) {
+    send(res, 403, { ok: false, error: 'Votre rôle (' + actor.role + ') ne permet pas cette action.', code: 'admin_role_forbidden' });
+    return null;
+  }
+  return actor;
+}
+
+export function maskPhone(phone) {
+  const s = String(phone || '');
+  if (s.length <= 4) return s ? '•••' : '';
+  return s.slice(0, 4) + '•••' + s.slice(-2);
+}
+
+/* Blocage plateforme d'un appareil (décision admin motivée, Lot 5) :
+   bans/<device_id>.json. Un appareil bloqué ne peut ni publier ni
+   réserver. Le déblocage conserve la trace (active:false). */
+export async function activeBan(deviceId, t) {
+  if (!validId(deviceId)) return null;
+  const ban = await getJson('bans/' + deviceId + '.json', t);
+  return ban && ban.active ? ban : null;
+}
+
+/* Paramètres plateforme administrables (Lot 5) : corridors de lancement
+   (affichage/pilotage), limite de réservations actives par passager.
+   Valeurs par défaut sûres si rien n'est enregistré. */
+export const DEFAULT_SETTINGS = {
+  corridors: ['Kipé → Kaloum', 'Bambéto → Matoto', 'Conakry → Kindia'],
+  max_active_bookings: 10,
+};
+export async function platformSettings(t) {
+  const saved = await getJson('settings/platform.json', t).catch(() => null);
+  const out = { ...DEFAULT_SETTINGS };
+  if (saved && Array.isArray(saved.corridors)) {
+    out.corridors = saved.corridors.filter((c) => typeof c === 'string').slice(0, 20);
+  }
+  if (saved && Number.isInteger(saved.max_active_bookings) &&
+      saved.max_active_bookings >= 1 && saved.max_active_bookings <= 20) {
+    out.max_active_bookings = saved.max_active_bookings;
+  }
+  return out;
+}
+
+/* État d'assurance affichable (Lot 5), sans promesse de couverture :
+   - verified_document : document d'assurance approuvé par l'admin et
+     non expiré (contrôle documentaire, pas une garantie Yaaden) ;
+   - declared : dates déclarées, document non encore approuvé ;
+   - expired : date déclarée dépassée ;
+   - missing : rien de déclaré. */
+export function insuranceStatus(verif) {
+  if (!verif) return 'missing';
+  const expiry = verif.insurance_expiry;
+  const doc = verif.documents && verif.documents.insurance;
+  if (validDateISO(expiry) && expiry < todayISO()) return 'expired';
+  if (doc && doc.status === 'approved' && validDateISO(expiry)) return 'verified_document';
+  if (validDateISO(expiry) || verif.insurance_company) return 'declared';
+  return 'missing';
 }

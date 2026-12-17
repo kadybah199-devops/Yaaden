@@ -7,14 +7,14 @@
 // POST /api/rides : publier un trajet (conducteur vérifié + jeton secret).
 // DELETE /api/rides?id=<id> : le conducteur annule son trajet (jeton secret,
 //   idempotent) ; avec le code admin, suppression définitive.
-import { send, handleOptions, requireToken, adminOk, clean, newId, readBody,
+import { send, handleOptions, requireToken, clean, newId, readBody,
   rejectOversized, validPhone, validId,
   getJson, putJson, delBlob, listJson, todayISO,
   deviceHeaders, deviceSecretOk, requireDevice, rateLimited, clientIp,
   logAdmin, driverKey, documentExpiryInfo, ratingsByDriver,
   blockedDriverKeys, accountIdForDevice, verificationForDevice,
   placeCoords, validGuineaCoords, meetingCoords, destCoords,
-  clearRideLocation } from './_lib.js';
+  clearRideLocation, resolveAdminActor, insuranceStatus, activeBan } from './_lib.js';
 import { vehicleSummary } from './verifications.js';
 import { notifyDevice, addSystemMessage, rideLabel } from './_notify.js';
 
@@ -39,6 +39,10 @@ function publicRide(r, verifiedMap, opts) {
     vehicle: vehicleSummary(v),
     plate: r.plate || '',
     verified: v ? v.status === 'verified' : false,
+    /* Lot 5 : état documentaire d'assurance, sans promesse de
+       couverture (jamais le numéro de police). */
+    insurance_status: insuranceStatus(v),
+    insurance_expiry: (v && v.insurance_expiry) || '',
     type: r.type,
     from: r.from,
     to: r.to,
@@ -97,7 +101,8 @@ export default async function handler(req, res) {
     const from = clean(q.from, MAX.place);
     const to = clean(q.to, MAX.place);
     try {
-      const adminAll = q.all === '1' && adminOk(req);
+      const adminActor = q.all === '1' ? await resolveAdminActor(req, t) : null;
+      const adminAll = !!adminActor;
       const me = adminAll ? null : await authedDevice(req, t);
       // « Mes trajets » exige le jeton secret du conducteur.
       if (driverId && !adminAll && me !== driverId) {
@@ -190,6 +195,11 @@ export default async function handler(req, res) {
       return send(res, 400, { ok: false, error: 'Champs obligatoires manquants ou invalides.' });
     }
     if (!(await requireDevice(req, res, driverId, t))) return;
+    if (await activeBan(driverId, t)) {
+      return send(res, 403, { ok: false,
+        error: 'Votre compte est suspendu par l’équipe Yaaden. Contactez le support.',
+        code: 'banned' });
+    }
     if (rateLimited('publish:' + driverId, 20, 60 * 60 * 1000) ||
         rateLimited('publish-ip:' + clientIp(req), 60, 60 * 60 * 1000)) {
       return send(res, 429, { ok: false, error: 'Trop de publications. Réessayez plus tard.' });
@@ -286,7 +296,8 @@ export default async function handler(req, res) {
     }
     const ride = await getJson('rides/' + id + '.json', t);
     if (!ride) return send(res, 404, { ok: false, error: 'Trajet introuvable.' });
-    if (adminOk(req)) {
+    const adminActor = await resolveAdminActor(req, t);
+    if (adminActor && ['super_admin', 'moderator'].includes(adminActor.role)) {
       try {
         /* Lot 4 : prévenir les passagers confirmés avant suppression. */
         const before = await listJson('bookings/', t);
@@ -308,7 +319,7 @@ export default async function handler(req, res) {
         for (const sh of shares.filter((x) => x.ride_id === id)) {
           if (sh._pathname) await delBlob(sh._pathname, t).catch(() => {});
         }
-        await logAdmin('ride_deleted', { ride_id: id, driver_id: ride.driver_id }, t);
+        await logAdmin('ride_deleted', { ride_id: id, driver_id: ride.driver_id }, t, adminActor);
         return send(res, 200, { ok: true });
       } catch (e) {
         console.error('rides: suppression impossible', e);

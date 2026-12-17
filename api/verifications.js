@@ -14,11 +14,12 @@
 //     'approved'|'rejected'}} — statut global verified seulement si
 //     l'identité est approuvée (anciens dossiers sans documents inclus).
 // DELETE /api/verifications?driver_id=<id> (code admin) : supprimer.
-import { send, handleOptions, requireToken, requireAdmin, clean, readBody,
+import { send, handleOptions, requireToken, requireAdminRole, clean, readBody,
   rejectOversized, validPhone, validPlate, validId, validDateISO,
   getJson, putJson, delBlob, listJson,
   requireDevice, deviceHeaders, deviceSecretOk, rateLimited, clientIp,
-  logAdmin, documentExpiryInfo, accountIdForDevice, verificationForDevice } from './_lib.js';
+  logAdmin, documentExpiryInfo, accountIdForDevice, verificationForDevice,
+  maskPhone, insuranceStatus } from './_lib.js';
 
 const MAX = { driver_id: 60, name: 80, phone: 30, plate: 20, note: 300 };
 const DOCS = ['identity', 'license', 'registration', 'insurance'];
@@ -35,6 +36,8 @@ function readDriverFields(b) {
       ? null : Number(b.vehicle_seats),
     registration_expiry: clean(b.registration_expiry, 10),
     insurance_expiry: clean(b.insurance_expiry, 10),
+    insurance_company: clean(b.insurance_company, 80),
+    insurance_policy_number: clean(b.insurance_policy_number, 40),
   };
   if (fields.license_number && !/^[A-Za-z0-9][A-Za-z0-9 -]{2,29}$/.test(fields.license_number)) {
     return { error: 'Numéro de permis invalide.' };
@@ -43,6 +46,10 @@ function readDriverFields(b) {
     if (fields[f] && !validDateISO(fields[f])) {
       return { error: 'Date d’expiration invalide (permis, carte grise ou assurance).' };
     }
+  }
+  if (fields.insurance_policy_number &&
+      !/^[A-Za-z0-9][A-Za-z0-9 /-]{2,39}$/.test(fields.insurance_policy_number)) {
+    return { error: 'Numéro de police d’assurance invalide.' };
   }
   if (fields.vehicle_seats !== null &&
       (!Number.isInteger(fields.vehicle_seats) || fields.vehicle_seats < 1 || fields.vehicle_seats > 12)) {
@@ -92,13 +99,18 @@ export default async function handler(req, res) {
       if (id === driverId && secret && (await deviceSecretOk(driverId, secret, t))) {
         const info = documentExpiryInfo(v);
         out.documents = v.documents || null;
+      out.insurance = { status: insuranceStatus(v),
+        company: v.insurance_company || '', expiry: v.insurance_expiry || '' };
         out.documents_expired = info.expired;
         out.documents_expiring_soon = info.expiring_soon;
       }
       return send(res, 200, out);
     }
-    if (!requireAdmin(req, res)) return;
+    const actor = await requireAdminRole(req, res, t,
+      ['super_admin', 'moderator', 'support']);
+    if (!actor) return;
     try {
+      const support = actor.role === 'support';
       const all = await listJson('verifications/', t);
       const order = { pending: 0, verified: 1, rejected: 2 };
       all.sort((a, b) => (order[a.status] ?? 3) - (order[b.status] ?? 3) ||
@@ -107,13 +119,13 @@ export default async function handler(req, res) {
         driver_id: v.driver_id,
         account_id: v.account_id || null,
         driver_name: v.driver_name,
-        driver_phone: v.driver_phone,
+        driver_phone: support ? maskPhone(v.driver_phone) : v.driver_phone,
         plate: v.plate || '',
         status: v.status,
         submitted_at: v.submitted_at,
         decided_at: v.decided_at || null,
         note: v.note || '',
-        license_number: v.license_number || '',
+        license_number: support ? '' : (v.license_number || ''),
         license_expiry: v.license_expiry || '',
         vehicle_brand: v.vehicle_brand || '',
         vehicle_model: v.vehicle_model || '',
@@ -121,6 +133,9 @@ export default async function handler(req, res) {
         vehicle_seats: v.vehicle_seats || null,
         registration_expiry: v.registration_expiry || '',
         insurance_expiry: v.insurance_expiry || '',
+        insurance_company: v.insurance_company || '',
+        insurance_policy_number: support ? '' : (v.insurance_policy_number || ''),
+        insurance_status: insuranceStatus(v),
         documents: v.documents || null,
         documents_expired: documentExpiryInfo(v).expired,
         documents_expiring_soon: documentExpiryInfo(v).expiring_soon,
@@ -135,7 +150,8 @@ export default async function handler(req, res) {
   if (req.method === 'POST') {
     const q = req.query || {};
     if (q.action === 'decide') {
-      if (!requireAdmin(req, res)) return;
+      const actor = await requireAdminRole(req, res, t, ['super_admin', 'moderator']);
+      if (!actor) return;
       const b = readBody(req);
       const driverId = clean(b.driver_id, MAX.driver_id);
       const decision = clean(b.decision, 10);
@@ -183,7 +199,7 @@ export default async function handler(req, res) {
           decision: docDecisions ? 'documents' : decision,
           documents: docDecisions || undefined,
           status: v.status,
-        }, t);
+        }, t, actor);
         return send(res, 200, { ok: true, status: v.status, documents: v.documents });
       } catch (e) {
         console.error('verifications: décision impossible', e);
@@ -227,7 +243,8 @@ export default async function handler(req, res) {
           registration: norm(existing.plate) !== norm(plate) || fieldChanged('registration_expiry') ||
             fieldChanged('vehicle_brand') || fieldChanged('vehicle_model') ||
             fieldChanged('vehicle_color') || fieldChanged('vehicle_seats'),
-          insurance: fieldChanged('insurance_expiry'),
+          insurance: fieldChanged('insurance_expiry') || fieldChanged('insurance_company') ||
+            fieldChanged('insurance_policy_number'),
         };
         const changed = identityChanged || docChanged.license || docChanged.registration || docChanged.insurance;
         if (!changed) {
@@ -290,7 +307,8 @@ export default async function handler(req, res) {
   }
 
   if (req.method === 'DELETE') {
-    if (!requireAdmin(req, res)) return;
+    const actor = await requireAdminRole(req, res, t, ['super_admin']);
+    if (!actor) return;
     const q = req.query || {};
     const driverId = clean(q.driver_id, MAX.driver_id);
     if (!driverId || !/^[A-Za-z0-9_-]+$/.test(driverId)) {
@@ -298,7 +316,7 @@ export default async function handler(req, res) {
     }
     try {
       await delBlob('verifications/' + driverId + '.json', t);
-      await logAdmin('verification_deleted', { driver_id: driverId }, t);
+      await logAdmin('verification_deleted', { driver_id: driverId }, t, actor);
       return send(res, 200, { ok: true });
     } catch (e) {
       console.error('verifications: suppression impossible', e);

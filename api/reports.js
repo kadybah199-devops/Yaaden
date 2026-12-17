@@ -8,10 +8,10 @@
 // GET /api/reports?device_id=<id> (jeton secret) : blocages de l'appareil.
 // Les trajets des conducteurs bloqués sont masqués côté API (liste des
 // trajets) et côté client.
-import { send, handleOptions, requireToken, requireAdmin, clean, newId,
+import { send, handleOptions, requireToken, requireAdminRole, clean, newId,
   readBody, rejectOversized, validId, validPhone,
   getJson, putJson, listJson, requireDevice, rateLimited, clientIp,
-  driverKey, blockedDriverKeys, accountIdForDevice } from './_lib.js';
+  driverKey, blockedDriverKeys, accountIdForDevice, maskPhone } from './_lib.js';
 
 const KEY_RE = /^[a-f0-9]{16,64}$/;
 
@@ -30,21 +30,25 @@ export default async function handler(req, res) {
       if (!(await requireDevice(req, res, deviceId, t))) return;
       return send(res, 200, { ok: true, blocked: await blockedDriverKeys(deviceId, t) });
     }
-    if (!requireAdmin(req, res)) return;
+    const actor = await requireAdminRole(req, res, t,
+      ['super_admin', 'moderator', 'support']);
+    if (!actor) return;
     try {
+      const support = actor.role === 'support';
       const all = await listJson('reports/', t);
       const items = all.map((r) => ({
         id: r.id,
         created_at: r.created_at,
-        reporter_id: r.reporter_id,
+        reporter_id: support ? '' : r.reporter_id,
         ride_id: r.ride_id || null,
         booking_id: r.booking_id || null,
         target_driver_key: r.target_driver_key || null,
         target_name: r.target_name || '',
-        target_phone: r.target_phone || '',
+        target_phone: support ? maskPhone(r.target_phone) : (r.target_phone || ''),
         reason: r.reason,
         details: r.details || '',
         status: r.status || 'open',
+        admin_notes: r.admin_notes || [],
       }));
       return send(res, 200, { ok: true, reports: items });
     } catch (e) {

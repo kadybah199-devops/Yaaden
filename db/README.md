@@ -1,8 +1,15 @@
-# Yaaden — base de données Postgres (prête à brancher, non activée)
+# Yaaden — base de données Postgres Neon (ACTIVÉE le 16 décembre 2026)
 
-État actuel : les données vivent dans le magasin Blob privé `yaaden-data`
-(JSON). Ce dossier prépare la migration vers Postgres **sans rien activer** :
-aucune dépense, aucun compte créé, aucune API basculée.
+État actuel : **Postgres Neon est la source de vérité** (plan Free,
+Francfort). Bascule faite le 16 décembre 2026 : schéma appliqué,
+données Blob migrées (2 appareils, 1 vérification, 0 échec, idempotent),
+réservation transactionnelle avec verrou de ligne prouvée en concurrence
+sur Neon (une seule réservation passe pour la dernière place).
+Interrupteur : variable Vercel `DATA_BACKEND=postgres` ; retour arrière
+= `DATA_BACKEND=blob` + redéploiement (le Blob `yaaden-data` est intact,
+mais ne contient plus les écritures postérieures à la bascule).
+La couche de stockage est dans `api/_pg.js` (mêmes objets JSON, colonne
+`data` JSONB + colonnes typées contraignantes).
 
 - `schema.sql` — schéma complet (comptes, appareils, sessions, OTP,
   profils conducteurs, documents, véhicules, trajets, réservations avec

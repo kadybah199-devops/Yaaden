@@ -5,17 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>Yaaden — Administration (privé)</title>
-<meta name="description" content="Page privée Yaaden : vérifications des conducteurs et trajets publiés.">
+<meta name="description" content="Page privée Yaaden : administration de la plateforme.">
 <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
 <style>
   * { box-sizing: border-box; }
-  body { margin: 0; font-family: "Nunito", system-ui, sans-serif; background: #0B1F33; color: #F2F7FA; }
-  .wrap { max-width: 640px; margin: 0 auto; padding: 20px 16px 48px; }
+  body { margin: 0; font-family: system-ui, sans-serif; background: #0B1F33; color: #F2F7FA; }
+  .wrap { max-width: 760px; margin: 0 auto; padding: 20px 16px 48px; }
   h1 { font-size: 1.5rem; margin: 8px 0 4px; }
   .sub { color: #9FB3C8; margin: 0 0 20px; font-size: .95rem; }
   .card { background: #14324D; border-radius: 18px; padding: 16px; margin-bottom: 12px; box-shadow: 0 4px 0 #050F1A; }
   label { display: block; font-weight: 700; margin-bottom: 6px; font-size: .9rem; }
-  input[type="password"], input[type="text"] { width: 100%; padding: 12px; border-radius: 12px; border: 2px solid #24486B; background: #0B1F33; color: #F2F7FA; font-size: 1rem; }
+  input, select, textarea { width: 100%; padding: 12px; border-radius: 12px; border: 2px solid #24486B; background: #0B1F33; color: #F2F7FA; font-size: 1rem; margin-bottom: 10px; }
   .btn { display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 999px; padding: 10px 18px; font-weight: 800; font-size: .95rem; cursor: pointer; }
   .btn-mint { background: #3DDC97; color: #06281A; }
   .btn-outline { background: transparent; color: #F2F7FA; border: 2px solid #3DDC97; }
@@ -23,13 +23,13 @@
   .btn-small { padding: 7px 13px; font-size: .85rem; }
   .btn-wa { background: #25D366; color: #06281A; }
   .note { color: #9FB3C8; font-size: .9rem; margin: 8px 0 0; }
-  .tabs { display: flex; gap: 8px; margin: 0 0 16px; }
-  .tab { flex: 1; text-align: center; padding: 11px; border-radius: 12px; background: #14324D; color: #9FB3C8; font-weight: 800; cursor: pointer; border: 0; font-size: .95rem; }
+  .tabs { display: flex; gap: 8px; margin: 0 0 16px; flex-wrap: wrap; }
+  .tab { flex: 1 1 30%; text-align: center; padding: 11px 6px; border-radius: 12px; background: #14324D; color: #9FB3C8; font-weight: 800; cursor: pointer; border: 0; font-size: .9rem; }
   .tab.active { background: #3DDC97; color: #06281A; }
   .item-head { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
   .item-head strong { font-size: 1.05rem; }
   .item-date { color: #9FB3C8; font-size: .85rem; }
-  .item-line { margin: 5px 0; color: #D6E4EF; }
+  .item-line { margin: 5px 0; color: #D6E4EF; overflow-wrap: anywhere; }
   .item-line a { color: #3DDC97; font-weight: 700; }
   .pill { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: .8rem; font-weight: 800; }
   .pill.pending { background: #FFE9A8; color: #5C4A00; }
@@ -37,34 +37,57 @@
   .pill.rejected { background: #FF8A8A; color: #4A0000; }
   .pill.cancelled { background: #5B7186; color: #F2F7FA; }
   .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
-  .head-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }
+  .head-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
   .head-row p { margin: 0; font-weight: 700; }
   .hidden { display: none !important; }
   .empty { text-align: center; color: #9FB3C8; padding: 24px 0; }
+  .stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+  .stat { background: #0B1F33; border-radius: 14px; padding: 12px; }
+  .stat b { font-size: 1.4rem; display: block; }
+  .stat span { color: #9FB3C8; font-size: .85rem; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .8rem; color: #D6E4EF; }
 </style>
 </head>
 <body>
 <main class="wrap">
   <h1>Yaaden — Administration</h1>
-  <p class="sub">Vérifications des conducteurs et trajets publiés. Page privée.</p>
+  <p class="sub">Page privée. Comptes admin séparés avec rôles ; le code historique reste un secours super-admin.</p>
 
-  <div id="code-gate" class="card">
-    <label for="admin-code">Code d'accès</label>
+  <div id="login-gate" class="card">
+    <label for="admin-username">Identifiant admin</label>
+    <input type="text" id="admin-username" autocomplete="username" placeholder="ex. shahid">
+    <label for="admin-password">Mot de passe</label>
+    <input type="password" id="admin-password" autocomplete="current-password">
+    <div><button type="button" class="btn btn-mint" id="login">Se connecter</button></div>
+    <p class="note">Premier accès : utilisez le code de secours ci-dessous, puis créez votre compte super-admin dans l’onglet « Comptes admin ».</p>
+    <hr style="border-color:#24486B">
+    <label for="admin-code">Code de secours (super-admin)</label>
     <input type="password" id="admin-code" inputmode="numeric" autocomplete="off" placeholder="Code à 6 chiffres">
-    <div style="margin-top:12px"><button type="button" class="btn btn-mint" id="unlock">Entrer</button></div>
-    <p class="note" id="code-status" role="status"></p>
+    <div><button type="button" class="btn btn-outline" id="unlock">Entrer avec le code</button></div>
+    <p class="note" id="login-status" role="status"></p>
   </div>
 
   <div id="admin-zone" class="hidden">
-    <div class="tabs">
-      <button type="button" class="tab active" data-tab="verifs">Vérifications</button>
-      <button type="button" class="tab" data-tab="rides">Trajets</button>
-      <button type="button" class="tab" data-tab="reports">Signalements</button>
-    </div>
     <div class="head-row">
-      <p id="list-count"></p>
-      <button type="button" class="btn btn-outline btn-small" id="refresh">Actualiser</button>
+      <p id="actor-line"></p>
+      <span>
+        <button type="button" class="btn btn-outline btn-small" id="refresh">Actualiser</button>
+        <button type="button" class="btn btn-danger btn-small" id="logout">Déconnexion</button>
+      </span>
     </div>
+    <div class="tabs" id="tabs">
+      <button type="button" class="tab active" data-tab="stats">Vue d’ensemble</button>
+      <button type="button" class="tab" data-tab="verifs">Vérifications</button>
+      <button type="button" class="tab" data-tab="insurance">Assurance</button>
+      <button type="button" class="tab" data-tab="rides">Trajets</button>
+      <button type="button" class="tab" data-tab="bookings">Réservations</button>
+      <button type="button" class="tab" data-tab="reports">Signalements</button>
+      <button type="button" class="tab" data-tab="users">Utilisateurs</button>
+      <button type="button" class="tab" data-tab="audit">Journal</button>
+      <button type="button" class="tab" data-tab="settings">Paramètres</button>
+      <button type="button" class="tab" data-tab="admins">Comptes admin</button>
+    </div>
+    <div class="head-row"><p id="list-count"></p></div>
     <div id="list"></div>
     <p class="note" id="list-status" role="status"></p>
   </div>
@@ -73,15 +96,17 @@
 <script>
 (function () {
   "use strict";
-  var codeGate = document.getElementById("code-gate");
+  var loginGate = document.getElementById("login-gate");
   var adminZone = document.getElementById("admin-zone");
-  var codeInput = document.getElementById("admin-code");
-  var codeStatus = document.getElementById("code-status");
+  var loginStatus = document.getElementById("login-status");
   var listEl = document.getElementById("list");
   var listCount = document.getElementById("list-count");
   var listStatus = document.getElementById("list-status");
+  var actorLine = document.getElementById("actor-line");
+  var token = sessionStorage.getItem("yaaden-admin-session") || "";
   var code = sessionStorage.getItem("yaaden-admin-code") || "";
-  var tab = "verifs";
+  var actor = null;
+  var tab = "stats";
 
   function esc(s) {
     return String(s === undefined || s === null ? "" : s)
@@ -98,13 +123,44 @@
     if (!n) return "";
     return n.startsWith("224") ? n : "224" + n.replace(/^0/, "");
   }
-  function headers() { return { "x-admin-code": code }; }
+  function headers() {
+    var h = {};
+    if (token) h["x-admin-session"] = token;
+    else if (code) h["x-admin-code"] = code;
+    return h;
+  }
   function api(path, opts) {
     opts = opts || {};
     opts.headers = Object.assign({}, opts.headers || {}, headers());
-    return fetch(path, opts);
+    return fetch(path, opts).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (d) {
+        return { status: r.status, d: d };
+      });
+    });
+  }
+  function canWrite() { return actor && (actor.role === "super_admin" || actor.role === "moderator"); }
+  function isSuper() { return actor && actor.role === "super_admin"; }
+  function roleLabel(r) {
+    return r === "super_admin" ? "Super-admin" : r === "moderator" ? "Modérateur" : "Support (lecture seule)";
+  }
+  function showZone() {
+    loginGate.classList.add("hidden");
+    adminZone.classList.remove("hidden");
+    actorLine.textContent = actor ? (actor.username + " · " + roleLabel(actor.role)) : "";
+  }
+  function fail(x) {
+    listStatus.textContent = (x.d && x.d.error) || "Erreur de chargement.";
+    if (x.status === 401) {
+      token = ""; code = "";
+      sessionStorage.removeItem("yaaden-admin-session");
+      sessionStorage.removeItem("yaaden-admin-code");
+      adminZone.classList.add("hidden");
+      loginGate.classList.remove("hidden");
+      loginStatus.textContent = "Session expirée : reconnectez-vous.";
+    }
   }
 
+  /* ---------- Cartes ---------- */
   function verifCard(v) {
     var pill = v.status === "verified" ? '<span class="pill verified">Vérifié</span>'
       : v.status === "rejected" ? '<span class="pill rejected">Refusé</span>'
@@ -112,15 +168,18 @@
     var wa = waNum(v.driver_phone);
     var html = '<article class="card"><div class="item-head"><strong>' + esc(v.driver_name || "Sans nom") + '</strong><span class="item-date">' + esc(fmtDate(v.submitted_at)) + '</span></div>';
     html += '<p class="item-line">' + pill + ' · Plaque : <b>' + esc(v.plate || "—") + '</b></p>';
-    html += '<p class="item-line">Tél. : ' + (wa ? '<a href="https://wa.me/' + wa + '" target="_blank" rel="noopener">' + esc(v.driver_phone) + '</a>' : esc(v.driver_phone || "")) + '</p>';
+    html += '<p class="item-line">Tél. : ' + (wa && canWrite() ? '<a href="https://wa.me/' + wa + '" target="_blank" rel="noopener">' + esc(v.driver_phone) + '</a>' : esc(v.driver_phone || "")) + '</p>';
     if (v.note) html += '<p class="item-line">Note : ' + esc(v.note) + '</p>';
     var veh = [v.vehicle_brand, v.vehicle_model, v.vehicle_color].filter(Boolean).join(" ");
     if (veh || v.vehicle_seats) html += '<p class="item-line">Véhicule : ' + esc(veh) + (v.vehicle_seats ? ' · ' + v.vehicle_seats + ' places' : '') + '</p>';
     if (v.license_number) html += '<p class="item-line">Permis : ' + esc(v.license_number) + (v.license_expiry ? ' (exp. ' + esc(v.license_expiry) + ')' : '') + '</p>';
     if (v.registration_expiry) html += '<p class="item-line">Carte grise exp. : ' + esc(v.registration_expiry) + '</p>';
-    if (v.insurance_expiry) html += '<p class="item-line">Assurance exp. : ' + esc(v.insurance_expiry) + '</p>';
+    html += '<p class="item-line">Assurance : <b>' + esc(v.insurance_status || "missing") + '</b>' +
+      (v.insurance_company ? ' · ' + esc(v.insurance_company) : '') +
+      (v.insurance_policy_number ? ' · police ' + esc(v.insurance_policy_number) : '') +
+      (v.insurance_expiry ? ' · exp. ' + esc(v.insurance_expiry) : '') + '</p>';
     if (v.documents_expired && v.documents_expired.length) html += '<p class="item-line">⚠ Expiré : ' + esc(v.documents_expired.join(", ")) + '</p>';
-    if (v.documents) {
+    if (v.documents && canWrite()) {
       var labels = { identity: "Identité", license: "Permis", registration: "Carte grise", insurance: "Assurance" };
       html += '<div class="actions">';
       Object.keys(labels).forEach(function (doc) {
@@ -131,24 +190,37 @@
       });
       html += '</div>';
     }
-    html += '<div class="actions">';
-    if (v.status === "pending") {
-      html += '<button type="button" class="btn btn-mint btn-small" data-decide="verified" data-driver="' + esc(v.driver_id) + '">Vérifier</button>';
-      html += '<button type="button" class="btn btn-danger btn-small" data-decide="rejected" data-driver="' + esc(v.driver_id) + '">Refuser</button>';
+    if (canWrite()) {
+      html += '<div class="actions">';
+      if (v.status === "pending") {
+        html += '<button type="button" class="btn btn-mint btn-small" data-decide="verified" data-driver="' + esc(v.driver_id) + '">Vérifier</button>';
+        html += '<button type="button" class="btn btn-danger btn-small" data-decide="rejected" data-driver="' + esc(v.driver_id) + '">Refuser</button>';
+      }
+      if (isSuper()) html += '<button type="button" class="btn btn-outline btn-small" data-del-verif="' + esc(v.driver_id) + '">Supprimer</button>';
+      html += '</div>';
     }
-    html += '<button type="button" class="btn btn-outline btn-small" data-del-verif="' + esc(v.driver_id) + '">Supprimer</button></div></article>';
-    return html;
+    return html + '</article>';
   }
 
   function rideCard(r) {
     var pill = r.status === "cancelled" ? '<span class="pill cancelled">Annulé</span>'
-      : (r.verified ? '<span class="pill verified">Vérifié</span>' : '<span class="pill pending">Non vérifié</span>');
-    var wa = waNum(r.phone);
+      : '<span class="pill verified">' + esc(r.trip_status || "idle") + '</span>';
     var html = '<article class="card"><div class="item-head"><strong>' + esc(r.from) + ' → ' + esc(r.to) + '</strong><span class="item-date">' + esc(r.date) + ' · ' + esc(r.time) + '</span></div>';
-    html += '<p class="item-line">' + pill + ' · ' + esc(r.price).replace(/\B(?=(\d{3})+(?!\d))/g, " ") + ' GNF · ' + r.seats_left + '/' + r.seats + ' places</p>';
-    html += '<p class="item-line">Conducteur : ' + esc(r.driver) + (wa ? ' — <a href="https://wa.me/' + wa + '" target="_blank" rel="noopener">' + esc(r.phone) + '</a>' : '') + (r.plate ? ' · Plaque : ' + esc(r.plate) : '') + '</p>';
-    html += '<div class="actions"><button type="button" class="btn btn-danger btn-small" data-del-ride="' + esc(r.id) + '">Supprimer le trajet</button></div></article>';
-    return html;
+    html += '<p class="item-line">' + pill + ' · ' + esc(r.price) + ' GNF · ' + r.seats_left + '/' + r.seats + ' places</p>';
+    html += '<p class="item-line">Conducteur : ' + esc(r.driver) + (r.phone ? ' · ' + esc(r.phone) : '') + (r.plate ? ' · Plaque : ' + esc(r.plate) : '') + '</p>';
+    if (canWrite()) html += '<div class="actions"><button type="button" class="btn btn-danger btn-small" data-del-ride="' + esc(r.id) + '">Supprimer le trajet</button></div>';
+    return html + '</article>';
+  }
+
+  function bookingCard(b) {
+    var html = '<article class="card"><div class="item-head"><strong>' + esc(b.passenger_name) + '</strong><span class="item-date">' + esc(fmtDate(b.created_at)) + '</span></div>';
+    html += '<p class="item-line">Statut : <b>' + esc(b.status) + '</b> · ' + b.seats + ' place(s) · paiement espèces : <b>' + esc(b.payment_status) + '</b>' +
+      (b.payment_amount_gnf ? ' (' + esc(b.payment_amount_gnf) + ' GNF)' : '') + '</p>';
+    html += '<p class="item-line">Tél. : ' + esc(b.passenger_phone || "") + ' · Trajet : ' + esc(b.ride_id) + '</p>';
+    if (canWrite() && b.status === "confirmed") {
+      html += '<div class="actions"><button type="button" class="btn btn-danger btn-small" data-cancel-booking="' + esc(b.id) + '">Annuler la réservation</button></div>';
+    }
+    return html + '</article>';
   }
 
   function reportCard(r) {
@@ -157,61 +229,376 @@
     if (r.ride_id) html += '<p class="item-line">Trajet : ' + esc(r.ride_id) + '</p>';
     if (r.booking_id) html += '<p class="item-line">Réservation : ' + esc(r.booking_id) + '</p>';
     if (r.details) html += '<p class="item-line">' + esc(r.details) + '</p>';
-    html += '<p class="item-line">Statut : ' + esc(r.status || "open") + '</p>';
-    if (r.booking_id) {
-      html += '<div class="actions"><button type="button" class="btn btn-outline btn-small" data-thread="' + esc(r.booking_id) + '">Lire le fil signalé</button></div>' +
-        '<div id="thread-' + esc(r.booking_id) + '"></div>';
+    html += '<p class="item-line">Statut : <b>' + esc(r.status || "open") + '</b></p>';
+    (r.admin_notes || []).forEach(function (n) {
+      html += '<p class="item-line">Note (' + esc(n.by) + ', ' + esc(fmtDate(n.at)) + ') : ' + esc(n.note) + '</p>';
+    });
+    if (canWrite()) {
+      html += '<div class="actions">' +
+        '<button type="button" class="btn btn-outline btn-small" data-report-status="in_progress" data-report="' + esc(r.id) + '">En cours</button>' +
+        '<button type="button" class="btn btn-mint btn-small" data-report-status="closed" data-report="' + esc(r.id) + '">Clore</button>' +
+        '<button type="button" class="btn btn-outline btn-small" data-report-note="' + esc(r.id) + '">Ajouter une note</button>' +
+        (r.booking_id ? '<button type="button" class="btn btn-outline btn-small" data-thread="' + esc(r.booking_id) + '">Lire le fil signalé</button>' : '') +
+        '</div><div id="thread-' + esc(r.booking_id || "") + '"></div>';
     }
-    html += '</article>';
-    return html;
+    return html + '</article>';
   }
 
+  function insuranceCard(d) {
+    var ins = d.insurance || {};
+    var html = '<article class="card"><div class="item-head"><strong>' + esc(d.driver_name) + '</strong><span class="item-date">' + esc(d.plate || "") + '</span></div>';
+    html += '<p class="item-line">État : <b>' + esc(ins.status) + '</b> · document : ' + esc(ins.document_status) + '</p>';
+    html += '<p class="item-line">Assureur : ' + esc(ins.company || "non déclaré") +
+      (ins.policy_number ? ' · police ' + esc(ins.policy_number) : '') +
+      (ins.expiry ? ' · expiration ' + esc(ins.expiry) : '') + '</p>';
+    if (canWrite()) {
+      html += '<div class="actions">' +
+        '<button type="button" class="btn btn-mint btn-small" data-insurance="approved" data-driver="' + esc(d.driver_id) + '">Document conforme</button>' +
+        '<button type="button" class="btn btn-danger btn-small" data-insurance="rejected" data-driver="' + esc(d.driver_id) + '">Document refusé</button></div>';
+    }
+    return html + '</article>';
+  }
+
+  /* ---------- Chargement par onglet ---------- */
   function load() {
     listStatus.textContent = "Chargement…";
     listEl.innerHTML = "";
+    var done = function () { listStatus.textContent = ""; };
+    if (tab === "stats") {
+      api("/api/admin?view=stats").then(function (x) {
+        if (!x.d.ok) return fail(x);
+        var s = x.d.stats;
+        listCount.textContent = "Vue d’ensemble";
+        var cells = [
+          [s.drivers_verified + " / " + s.drivers_total, "conducteurs vérifiés"],
+          [s.drivers_pending, "vérifications en attente"],
+          [s.rides_active_upcoming, "trajets actifs à venir"],
+          [s.rides_finished, "trajets terminés"],
+          [s.bookings_confirmed, "réservations confirmées"],
+          [s.booking_cancellation_rate === null ? "—" : s.booking_cancellation_rate + " %", "taux d’annulation réservations"],
+          [s.reports_open, "signalements ouverts"],
+          [s.accounts, "comptes téléphone"],
+          [s.bans_active, "appareils bloqués"],
+          [s.insurance.verified_document, "assurances document contrôlé"],
+          [s.insurance.expired, "assurances expirées"],
+          [s.insurance.missing, "assurances non déclarées"]
+        ];
+        var html = '<article class="card"><div class="stat-grid">' + cells.map(function (c) {
+          return '<div class="stat"><b>' + esc(c[0]) + '</b><span>' + esc(c[1]) + '</span></div>';
+        }).join("") + '</div><p class="note">' + esc(s.note) + '</p></article>';
+        if (s.documents_expiring_or_expired.length) {
+          html += '<article class="card"><strong>Documents expirants / expirés</strong>' +
+            s.documents_expiring_or_expired.map(function (d) {
+              return '<p class="item-line">' + esc(d.driver_name) + ' · ' + esc(d.document) +
+                ' · ' + esc(d.expiry || "") + (d.days < 0 ? ' (expiré)' : ' (dans ' + d.days + ' j)') + '</p>';
+            }).join("") + '</article>';
+        }
+        var corridors = Object.keys(s.corridors || {});
+        if (corridors.length) {
+          html += '<article class="card"><strong>Corridors (trajets publiés)</strong>' +
+            corridors.map(function (k) {
+              return '<p class="item-line">' + esc(k) + ' : ' + s.corridors[k] + '</p>';
+            }).join("") + '</article>';
+        }
+        if (isSuper()) {
+          html += '<article class="card"><strong>Exports (super-admin)</strong><div class="actions">' +
+            ["rides", "bookings", "drivers", "reports"].map(function (k) {
+              return '<button type="button" class="btn btn-outline btn-small" data-export="' + k + '">CSV ' + k + '</button>';
+            }).join("") +
+            '<button type="button" class="btn btn-outline btn-small" data-backup="1">Sauvegarde JSON</button></div>' +
+            '<p class="note">Chaque export est journalisé.</p></article>';
+        }
+        listEl.innerHTML = html;
+        done();
+      }).catch(function () { listStatus.textContent = "Impossible de charger."; });
+      return;
+    }
     if (tab === "verifs") {
-      api("/api/verifications").then(function (r) { return r.json().then(function (d) { return { status: r.status, d: d }; }); }).then(function (x) {
-        if (!x.d.ok) { listStatus.textContent = x.d.error || "Erreur de chargement."; return; }
+      api("/api/verifications").then(function (x) {
+        if (!x.d.ok) return fail(x);
         var items = x.d.verifications || [];
-        listCount.textContent = items.length + " demande" + (items.length > 1 ? "s" : "");
-        listEl.innerHTML = items.length ? items.map(verifCard).join("") : '<div class="empty">Aucune demande de vérification.</div>';
-        listStatus.textContent = "";
-      }).catch(function () { listStatus.textContent = "Impossible de charger. Vérifiez la connexion."; });
-    } else if (tab === "reports") {
-      api("/api/reports").then(function (r) { return r.json().then(function (d) { return { status: r.status, d: d }; }); }).then(function (x) {
-        if (!x.d.ok) { listStatus.textContent = x.d.error || "Erreur de chargement."; return; }
-        var items = x.d.reports || [];
-        listCount.textContent = items.length + " signalement" + (items.length > 1 ? "s" : "");
-        listEl.innerHTML = items.length ? items.map(reportCard).join("") : '<div class="empty">Aucun signalement.</div>';
-        listStatus.textContent = "";
-      }).catch(function () { listStatus.textContent = "Impossible de charger. Vérifiez la connexion."; });
-    } else {
-      api("/api/rides?all=1").then(function (r) { return r.json().then(function (d) { return { status: r.status, d: d }; }); }).then(function (x) {
-        if (!x.d.ok) { listStatus.textContent = x.d.error || "Erreur de chargement."; return; }
-        var items = x.d.rides || [];
-        listCount.textContent = items.length + " trajet" + (items.length > 1 ? "s" : "");
-        listEl.innerHTML = items.length ? items.map(rideCard).join("") : '<div class="empty">Aucun trajet publié.</div>';
-        listStatus.textContent = "";
-      }).catch(function () { listStatus.textContent = "Impossible de charger. Vérifiez la connexion."; });
+        listCount.textContent = items.length + " demande(s)";
+        listEl.innerHTML = items.length ? items.map(verifCard).join("") : '<div class="empty">Aucune demande.</div>';
+        done();
+      }).catch(function () { listStatus.textContent = "Impossible de charger."; });
+      return;
+    }
+    if (tab === "insurance") {
+      api("/api/admin?view=insurance").then(function (x) {
+        if (!x.d.ok) return fail(x);
+        listCount.textContent = x.d.drivers.length + " conducteur(s)";
+        listEl.innerHTML = '<article class="card"><p class="item-line">' + esc(x.d.insurance_note) + '</p></article>' +
+          (x.d.drivers.length ? x.d.drivers.map(insuranceCard).join("") : '<div class="empty">Aucun conducteur.</div>');
+        done();
+      }).catch(function () { listStatus.textContent = "Impossible de charger."; });
+      return;
+    }
+    if (tab === "rides" || tab === "bookings" || tab === "reports") {
+      api("/api/admin?view=" + tab).then(function (x) {
+        if (!x.d.ok) return fail(x);
+        var items = x.d[tab] || [];
+        listCount.textContent = items.length + " élément(s)";
+        var card = tab === "rides" ? rideCard : tab === "bookings" ? bookingCard : reportCard;
+        listEl.innerHTML = items.length ? items.map(card).join("") : '<div class="empty">Rien à afficher.</div>';
+        done();
+      }).catch(function () { listStatus.textContent = "Impossible de charger."; });
+      return;
+    }
+    if (tab === "users") {
+      api("/api/admin?view=users").then(function (x) {
+        if (!x.d.ok) return fail(x);
+        listCount.textContent = x.d.users.length + " compte(s) · " + x.d.devices.length + " appareil(s)";
+        var html = x.d.users.map(function (u) {
+          return '<article class="card"><strong>' + esc(u.name || "Sans nom") + '</strong>' +
+            '<p class="item-line">' + esc(u.phone) + (u.phone_verified_at ? ' · téléphone vérifié' : '') + '</p></article>';
+        }).join("");
+        html += x.d.devices.map(function (d) {
+          var h = '<article class="card"><p class="item-line">Appareil : ' + esc(d.device_id) +
+            (d.banned ? ' · <b>BLOQUÉ</b>' + (d.ban_reason ? ' (' + esc(d.ban_reason) + ')' : '') : '') + '</p>';
+          if (canWrite()) {
+            h += '<div class="actions">' + (d.banned
+              ? '<button type="button" class="btn btn-mint btn-small" data-unban="' + esc(d.device_id) + '">Débloquer</button>'
+              : '<button type="button" class="btn btn-danger btn-small" data-ban="' + esc(d.device_id) + '">Bloquer (motif requis)</button>') + '</div>';
+          }
+          return h + '</article>';
+        }).join("");
+        listEl.innerHTML = html || '<div class="empty">Aucun utilisateur.</div>';
+        done();
+      }).catch(function () { listStatus.textContent = "Impossible de charger."; });
+      return;
+    }
+    if (tab === "audit") {
+      api("/api/admin?view=audit").then(function (x) {
+        if (!x.d.ok) return fail(x);
+        listCount.textContent = x.d.audit.length + " entrée(s) récentes";
+        listEl.innerHTML = x.d.audit.length ? x.d.audit.map(function (a) {
+          return '<article class="card"><div class="item-head"><strong>' + esc(a.action) + '</strong>' +
+            '<span class="item-date">' + esc(fmtDate(a.at)) + '</span></div>' +
+            '<p class="item-line">Par : ' + esc(a.actor ? (a.actor.username + " (" + a.actor.role + ")") : "ancien journal") + '</p>' +
+            (a.details && Object.keys(a.details).length ? '<pre>' + esc(JSON.stringify(a.details)) + '</pre>' : '') +
+            (a.before || a.after ? '<pre>avant : ' + esc(JSON.stringify(a.before)) + '\naprès : ' + esc(JSON.stringify(a.after)) + '</pre>' : '') +
+            '</article>';
+        }).join("") : '<div class="empty">Journal vide.</div>';
+        done();
+      }).catch(function () { listStatus.textContent = "Impossible de charger."; });
+      return;
+    }
+    if (tab === "settings") {
+      api("/api/admin?view=settings").then(function (x) {
+        if (!x.d.ok) return fail(x);
+        listCount.textContent = "Paramètres de la plateforme";
+        var s = x.d.settings;
+        listEl.innerHTML = '<article class="card">' +
+          '<label for="set-corridors">Corridors de lancement (un par ligne)</label>' +
+          '<textarea id="set-corridors" rows="4">' + esc((s.corridors || []).join("\n")) + '</textarea>' +
+          '<label for="set-max">Réservations actives max par passager (1 à 20)</label>' +
+          '<input type="number" id="set-max" min="1" max="20" value="' + esc(s.max_active_bookings) + '">' +
+          (isSuper() ? '<button type="button" class="btn btn-mint" id="set-save">Enregistrer</button>'
+            : '<p class="note">Lecture seule : seul un super-admin modifie ces paramètres.</p>') +
+          '</article>';
+        var save = document.getElementById("set-save");
+        if (save) save.addEventListener("click", function () {
+          api("/api/admin?action=settings", { method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              corridors: document.getElementById("set-corridors").value.split("\n"),
+              max_active_bookings: Number(document.getElementById("set-max").value)
+            }) }).then(function (y) {
+              listStatus.textContent = y.d.ok ? "Paramètres enregistrés." : (y.d.error || "Erreur.");
+            });
+        });
+        done();
+      }).catch(function () { listStatus.textContent = "Impossible de charger."; });
+      return;
+    }
+    if (tab === "admins") {
+      if (!isSuper()) {
+        listCount.textContent = "Comptes admin";
+        listEl.innerHTML = '<div class="empty">Réservé aux super-admins.</div>';
+        done();
+        return;
+      }
+      api("/api/admin?view=admins").then(function (x) {
+        if (!x.d.ok) return fail(x);
+        listCount.textContent = x.d.admins.length + " compte(s) admin";
+        var html = '<article class="card"><strong>Créer un compte admin</strong>' +
+          '<label for="new-username">Identifiant</label><input type="text" id="new-username" placeholder="ex. moderateur1">' +
+          '<label for="new-password">Mot de passe (10 caractères minimum)</label><input type="password" id="new-password">' +
+          '<label for="new-role">Rôle</label><select id="new-role">' +
+          '<option value="moderator">Modérateur</option><option value="support">Support (lecture seule)</option>' +
+          '<option value="super_admin">Super-admin</option></select>' +
+          '<button type="button" class="btn btn-mint" id="create-admin">Créer</button>' +
+          '<p class="note">Communiquez le mot de passe par un canal sûr ; il n’est jamais affiché ensuite.</p></article>';
+        html += x.d.admins.map(function (u) {
+          return '<article class="card"><div class="item-head"><strong>' + esc(u.username) + '</strong>' +
+            '<span class="pill ' + (u.active ? "verified" : "cancelled") + '">' + (u.active ? "Actif" : "Désactivé") + '</span></div>' +
+            '<p class="item-line">' + esc(roleLabel(u.role)) + ' · créé le ' + esc(fmtDate(u.created_at)) +
+            (u.last_login_at ? ' · dernière connexion ' + esc(fmtDate(u.last_login_at)) : '') + '</p>' +
+            '<div class="actions">' +
+            '<button type="button" class="btn btn-outline btn-small" data-admin-toggle="' + esc(u.id) + '" data-active="' + (u.active ? "0" : "1") + '">' +
+            (u.active ? "Désactiver" : "Réactiver") + '</button>' +
+            '<button type="button" class="btn btn-outline btn-small" data-admin-password="' + esc(u.id) + '">Nouveau mot de passe</button>' +
+            '</div></article>';
+        }).join("");
+        listEl.innerHTML = html;
+        document.getElementById("create-admin").addEventListener("click", function () {
+          api("/api/admin?action=create-admin", { method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              username: document.getElementById("new-username").value.trim(),
+              password: document.getElementById("new-password").value,
+              role: document.getElementById("new-role").value
+            }) }).then(function (y) {
+              listStatus.textContent = y.d.ok ? "Compte créé." : (y.d.error || "Erreur.");
+              if (y.d.ok) load();
+            });
+        });
+        done();
+      }).catch(function () { listStatus.textContent = "Impossible de charger."; });
     }
   }
 
-  function unlock() {
-    code = codeInput.value.trim();
-    if (!code) { codeStatus.textContent = "Entrez le code."; return; }
-    codeStatus.textContent = "Vérification…";
-    api("/api/verifications").then(function (r) {
-      if (r.status === 401) { codeStatus.textContent = "Code incorrect."; return; }
-      if (!r.ok) { codeStatus.textContent = "Erreur de connexion, réessayez."; return; }
-      sessionStorage.setItem("yaaden-admin-code", code);
-      codeGate.classList.add("hidden");
-      adminZone.classList.remove("hidden");
-      load();
-    }).catch(function () { codeStatus.textContent = "Erreur de connexion, réessayez."; });
+  function download(filename, text, type) {
+    var blob = new Blob([text], { type: type });
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
   }
 
-  document.getElementById("unlock").addEventListener("click", unlock);
-  codeInput.addEventListener("keydown", function (e) { if (e.key === "Enter") unlock(); });
+  /* ---------- Actions ---------- */
+  listEl.addEventListener("click", function (e) {
+    var el;
+    function post(path, body, okMsg) {
+      api(path, { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body) }).then(function (x) {
+          listStatus.textContent = x.d.ok ? okMsg : (x.d.error || "Erreur.");
+          if (x.d.ok) load();
+        }).catch(function () { listStatus.textContent = "Erreur de connexion."; });
+    }
+    if ((el = e.target.closest("[data-decide]"))) {
+      if (!window.confirm(el.dataset.decide === "verified" ? "Vérifier ce conducteur ?" : "Refuser cette demande ?")) return;
+      post("/api/verifications?action=decide",
+        { driver_id: el.dataset.driver, decision: el.dataset.decide }, "Décision enregistrée.");
+    } else if ((el = e.target.closest("[data-doc]"))) {
+      var documents = {};
+      documents[el.dataset.doc] = el.dataset.docDecision;
+      post("/api/verifications?action=decide",
+        { driver_id: el.dataset.driver, documents: documents }, "Document mis à jour.");
+    } else if ((el = e.target.closest("[data-del-verif]"))) {
+      if (!window.confirm("Supprimer cette demande de vérification ?")) return;
+      api("/api/verifications?driver_id=" + encodeURIComponent(el.dataset.delVerif), { method: "DELETE" })
+        .then(function (x) { listStatus.textContent = x.d.ok ? "Demande supprimée." : (x.d.error || "Erreur."); if (x.d.ok) load(); });
+    } else if ((el = e.target.closest("[data-del-ride]"))) {
+      if (!window.confirm("Supprimer ce trajet définitivement (et ses réservations) ?")) return;
+      api("/api/rides?id=" + encodeURIComponent(el.dataset.delRide), { method: "DELETE" })
+        .then(function (x) { listStatus.textContent = x.d.ok ? "Trajet supprimé." : (x.d.error || "Erreur."); if (x.d.ok) load(); });
+    } else if ((el = e.target.closest("[data-cancel-booking]"))) {
+      if (!window.confirm("Annuler cette réservation ? Le passager et le conducteur seront prévenus.")) return;
+      api("/api/bookings?id=" + encodeURIComponent(el.dataset.cancelBooking),
+        { method: "DELETE", headers: { "Content-Type": "application/json" }, body: "{}" })
+        .then(function (x) { listStatus.textContent = x.d.ok ? "Réservation annulée." : (x.d.error || "Erreur."); if (x.d.ok) load(); });
+    } else if ((el = e.target.closest("[data-report-status]"))) {
+      post("/api/admin?action=report-update",
+        { id: el.dataset.report, status: el.dataset.reportStatus }, "Signalement mis à jour.");
+    } else if ((el = e.target.closest("[data-report-note]"))) {
+      var note = window.prompt("Note interne sur ce signalement :");
+      if (!note) return;
+      post("/api/admin?action=report-update", { id: el.dataset.reportNote, note: note }, "Note ajoutée.");
+    } else if ((el = e.target.closest("[data-thread]"))) {
+      var box = document.getElementById("thread-" + el.dataset.thread);
+      if (box) {
+        box.innerHTML = '<p class="item-line">Chargement du fil…</p>';
+        api("/api/messages?booking_id=" + encodeURIComponent(el.dataset.thread)).then(function (x) {
+          if (!x.d.ok) { box.innerHTML = '<p class="item-line">' + esc(x.d.error || "Lecture impossible.") + '</p>'; return; }
+          box.innerHTML = (x.d.messages || []).map(function (m) {
+            return '<p class="item-line"><b>' + esc(m.sender_name) + '</b> (' + esc(m.sender_role) + ') : ' + esc(m.text) + '</p>';
+          }).join("") || '<p class="item-line">Fil vide.</p>';
+        });
+      }
+    } else if ((el = e.target.closest("[data-insurance]"))) {
+      post("/api/admin?action=insurance-verify",
+        { driver_id: el.dataset.driver, decision: el.dataset.insurance },
+        "Document d’assurance mis à jour (contrôle documentaire, aucune couverture promise).");
+    } else if ((el = e.target.closest("[data-ban]"))) {
+      var reason = window.prompt("Motif du blocage (obligatoire, journalisé) :");
+      if (!reason) return;
+      post("/api/admin?action=ban", { device_id: el.dataset.ban, reason: reason }, "Appareil bloqué.");
+    } else if ((el = e.target.closest("[data-unban]"))) {
+      if (!window.confirm("Débloquer cet appareil ?")) return;
+      post("/api/admin?action=unban", { device_id: el.dataset.unban }, "Appareil débloqué.");
+    } else if ((el = e.target.closest("[data-export]"))) {
+      api("/api/admin?view=export&kind=" + el.dataset.export).then(function (x) {
+        if (!x.d.ok) return fail(x);
+        download(x.d.filename, x.d.csv, "text/csv;charset=utf-8");
+        listStatus.textContent = "Export téléchargé (journalisé).";
+      });
+    } else if ((el = e.target.closest("[data-backup]"))) {
+      api("/api/admin?view=backup").then(function (x) {
+        if (!x.d.ok) return fail(x);
+        download("yaaden-sauvegarde.json", JSON.stringify(x.d.backup, null, 2), "application/json");
+        listStatus.textContent = "Sauvegarde téléchargée (journalisée). Conservez-la en lieu sûr : elle contient des données personnelles.";
+      });
+    } else if ((el = e.target.closest("[data-admin-toggle]"))) {
+      post("/api/admin?action=update-admin",
+        { id: el.dataset.adminToggle, active: el.dataset.active === "1" }, "Compte mis à jour.");
+    } else if ((el = e.target.closest("[data-admin-password]"))) {
+      var pwd = window.prompt("Nouveau mot de passe (10 caractères minimum) :");
+      if (!pwd) return;
+      post("/api/admin?action=update-admin",
+        { id: el.dataset.adminPassword, password: pwd }, "Mot de passe changé.");
+    }
+  });
+
+  /* ---------- Connexion ---------- */
+  function enter() {
+    api("/api/admin?view=me").then(function (x) {
+      if (!x.d.ok) {
+        loginStatus.textContent = x.d.error || "Connexion impossible.";
+        return;
+      }
+      actor = x.d.actor;
+      showZone();
+      load();
+    }).catch(function () { loginStatus.textContent = "Erreur de connexion, réessayez."; });
+  }
+  document.getElementById("login").addEventListener("click", function () {
+    var username = document.getElementById("admin-username").value.trim();
+    var password = document.getElementById("admin-password").value;
+    if (!username || !password) { loginStatus.textContent = "Identifiant et mot de passe requis."; return; }
+    loginStatus.textContent = "Connexion…";
+    fetch("/api/admin?action=login", { method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: username, password: password })
+    }).then(function (r) { return r.json(); }).then(function (d) {
+      if (!d.ok) { loginStatus.textContent = d.error || "Connexion refusée."; return; }
+      token = d.token; code = "";
+      sessionStorage.setItem("yaaden-admin-session", token);
+      sessionStorage.removeItem("yaaden-admin-code");
+      actor = { id: d.admin.id, username: d.admin.username, role: d.admin.role };
+      showZone();
+      load();
+    }).catch(function () { loginStatus.textContent = "Erreur de connexion, réessayez."; });
+  });
+  document.getElementById("unlock").addEventListener("click", function () {
+    code = document.getElementById("admin-code").value.trim();
+    if (!code) { loginStatus.textContent = "Entrez le code de secours."; return; }
+    token = "";
+    sessionStorage.setItem("yaaden-admin-code", code);
+    sessionStorage.removeItem("yaaden-admin-session");
+    loginStatus.textContent = "Vérification…";
+    enter();
+  });
+  document.getElementById("logout").addEventListener("click", function () {
+    api("/api/admin?action=logout", { method: "POST" }).catch(function () {});
+    token = ""; code = ""; actor = null;
+    sessionStorage.removeItem("yaaden-admin-session");
+    sessionStorage.removeItem("yaaden-admin-code");
+    adminZone.classList.add("hidden");
+    loginGate.classList.remove("hidden");
+    loginStatus.textContent = "Déconnecté.";
+  });
   document.getElementById("refresh").addEventListener("click", load);
   document.querySelectorAll(".tab").forEach(function (t) {
     t.addEventListener("click", function () {
@@ -221,68 +608,8 @@
       load();
     });
   });
-  listEl.addEventListener("click", function (e) {
-    var decide = e.target.closest("[data-decide]");
-    if (decide) {
-      var label = decide.dataset.decide === "verified" ? "Vérifier ce conducteur ? Il pourra publier des trajets." : "Refuser cette demande ?";
-      if (!window.confirm(label)) return;
-      api("/api/verifications?action=decide", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ driver_id: decide.dataset.driver, decision: decide.dataset.decide }) })
-        .then(function (r) { return r.json(); }).then(function (d) {
-          listStatus.textContent = d.ok ? "Décision enregistrée." : (d.error || "Erreur.");
-          load();
-        }).catch(function () { listStatus.textContent = "Erreur de connexion."; });
-      return;
-    }
-    var docBtn = e.target.closest("[data-doc]");
-    if (docBtn) {
-      var documents = {};
-      documents[docBtn.dataset.doc] = docBtn.dataset.docDecision;
-      api("/api/verifications?action=decide", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ driver_id: docBtn.dataset.driver, documents: documents }) })
-        .then(function (r) { return r.json(); }).then(function (d) {
-          listStatus.textContent = d.ok ? "Document mis à jour (statut : " + d.status + ")." : (d.error || "Erreur.");
-          load();
-        }).catch(function () { listStatus.textContent = "Erreur de connexion."; });
-      return;
-    }
-    var delV = e.target.closest("[data-del-verif]");
-    if (delV) {
-      if (!window.confirm("Supprimer cette demande de vérification ?")) return;
-      api("/api/verifications?driver_id=" + encodeURIComponent(delV.dataset.delVerif), { method: "DELETE" })
-        .then(function (r) { return r.json(); }).then(function (d) {
-          listStatus.textContent = d.ok ? "Demande supprimée." : (d.error || "Erreur.");
-          load();
-        }).catch(function () { listStatus.textContent = "Erreur de connexion."; });
-      return;
-    }
-    var threadBtn = e.target.closest("[data-thread]");
-    if (threadBtn) {
-      var bookingId = threadBtn.dataset.thread;
-      var box = document.getElementById("thread-" + bookingId);
-      box.innerHTML = '<p class="item-line">Chargement du fil…</p>';
-      api("/api/messages?booking_id=" + encodeURIComponent(bookingId))
-        .then(function (r) { return r.json(); }).then(function (d) {
-          if (!d.ok) { box.innerHTML = '<p class="item-line">' + esc(d.error || "Lecture impossible.") + '</p>'; return; }
-          box.innerHTML = (d.messages || []).map(function (m) {
-            return '<p class="item-line"><b>' + esc(m.sender_name) + '</b> (' + esc(m.sender_role) + ') : ' + esc(m.text) + '</p>';
-          }).join("") || '<p class="item-line">Fil vide.</p>';
-        }).catch(function () { box.innerHTML = '<p class="item-line">Erreur de connexion.</p>'; });
-      return;
-    }
-    var delR = e.target.closest("[data-del-ride]");
-    if (delR) {
-      if (!window.confirm("Supprimer ce trajet définitivement (et ses réservations) ?")) return;
-      api("/api/rides?id=" + encodeURIComponent(delR.dataset.delRide), { method: "DELETE" })
-        .then(function (r) { return r.json(); }).then(function (d) {
-          listStatus.textContent = d.ok ? "Trajet supprimé." : (d.error || "Erreur.");
-          load();
-        }).catch(function () { listStatus.textContent = "Erreur de connexion."; });
-    }
-  });
 
-  if (code) {
-    codeInput.value = code;
-    unlock();
-  }
+  if (token || code) enter();
 })();
 </script>
 </body>

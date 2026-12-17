@@ -271,3 +271,10 @@ COMMIT;
 --          version = version + 1 WHERE id = $ride_id;
 -- COMMIT;
 -- =====================================================================
+
+-- ---------- Lot 5 : admin, assurance, paramètres ----------
+-- Comptes admin / sessions / blocages / paramètres vivent dans kv_store
+-- (objets JSON admin-users/, admin-sessions/, bans/, settings/) : pas de
+-- table dédiée nécessaire au pilote, le journal audit_log porte l'acteur.
+ALTER TABLE driver_profiles ADD COLUMN IF NOT EXISTS insurance_company TEXT NOT NULL DEFAULT '';
+ALTER TABLE driver_profiles ADD COLUMN IF NOT EXISTS insurance_policy_number TEXT NOT NULL DEFAULT '';

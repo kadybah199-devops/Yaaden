@@ -238,3 +238,28 @@ Un service de **Digifind** — transformation digitale & IA.
 - Stockage : tables Postgres `notifications`, `push_subscriptions`,
   `messages` + colonnes paiement sur `bookings` (mêmes objets JSON,
   repli Blob inchangé).
+
+## Nouveautés (v7.9 — Lot 5 admin, assurance, livrables)
+
+- **Administration complète** (`api/admin.js`, `admin.html`) : comptes admin
+  séparés (mot de passe haché scrypt, sessions 12 h), rôles super-admin /
+  modérateur / support lecture seule avec données masquées. Le code admin
+  historique (`ADMIN_CODE`) reste un secours super-admin documenté, pour créer
+  le premier compte puis ne plus servir au quotidien. Vue d'ensemble avec
+  statistiques réelles, utilisateurs/appareils, conducteurs/documents,
+  trajets, réservations, signalements avec statuts et notes, blocages
+  plateforme motivés (publication/réservation refusées), paramètres
+  (corridors, limite de réservations actives appliquée), journal d'audit
+  complet (qui/quoi/quand/avant/après), exports CSV et sauvegarde JSON
+  réservés au super-admin et journalisés.
+- **Module assurance honnête** : assureur, numéro de police et expiration
+  déclarés par le conducteur, document contrôlé par l'admin, alertes et
+  blocage si expirée, état documentaire affiché aux passagers avec le texte
+  explicite qu'Yaaden ne fournit aucune assurance et ne promet aucune
+  couverture. Numéro de police jamais public.
+- **Sécurité** : en-têtes HSTS/COOP ajoutés, page admin retirée du cache du
+  service worker, restauration de sauvegarde testée en simulation
+  (`db/restore-backup.js`, `--apply` explicite pour écrire).
+- Livrables de mission dans le dossier du goal : rapport final 13 phases,
+  architecture/modèle de données, rapport de tests, guide admin, dossier
+  assureur, recherche réglementaire guinéenne sourcée (pas un avis juridique).

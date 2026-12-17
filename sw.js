@@ -1,5 +1,5 @@
 /* Yaaden — service worker : l'appli fonctionne hors connexion après la première visite. */
-const CACHE = 'yaaden-v8-0';
+const CACHE = 'yaaden-v8-1';
 const FILES = [
   './',
   './index.html',
@@ -9,7 +9,21 @@ const FILES = [
   './app.js',
   './manifest.json',
   './assets/icon.svg',
-  './assets/digifind-logo.svg'
+  './assets/digifind-logo.svg',
+  './assets/hero-conakry-nuit.svg',
+  './assets/espace-conakry.svg',
+  './assets/espace-interieur.svg',
+  './assets/corridor-1.svg',
+  './assets/corridor-2.svg',
+  './assets/corridor-3.svg',
+  './assets/publier.svg',
+  './assets/reservation-confirmee.svg',
+  './assets/suivi-gps.svg',
+  './assets/profil-conducteur.svg',
+  './assets/etat-vide.svg',
+  './assets/hors-ligne.svg',
+  './assets/securite-sos.svg',
+  './assets/paiement-especes.svg'
 ];
 
 self.addEventListener('install', (event) => {

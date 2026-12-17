@@ -1,5 +1,5 @@
 /* Yaaden — covoiturage en Guinée. Un service Digifind.
-   V7.8 : backend partagé, comptes téléphone, avis/signalements, Lot 3
+   V7.9 : backend partagé, comptes téléphone, avis/signalements, Lot 3
    (carte, suivi de trajet, code de rendez-vous, SOS) et Lot 4 —
    notifications (centre + Web Push), messagerie par réservation,
    paiement espèces déclaré, favoris, historique, CGU. Hors ligne,
@@ -228,6 +228,8 @@ function mapServerRide(r) {
     car: r.car || 'Véhicule non précisé', phone: r.phone || '',
     options: r.options || [], meeting: r.meeting || '', desc: r.desc || '',
     mine: !!r.mine, verified: !!r.verified, plate: r.plate || '',
+    insurance_status: r.insurance_status || 'missing',
+    insurance_expiry: r.insurance_expiry || '',
     driver_key: r.driver_key || '',
     rating_avg: (r.rating_avg === undefined ? null : r.rating_avg),
     rating_count: r.rating_count || 0,
@@ -430,6 +432,15 @@ function verifyBadgeHTML(v) {
   if (v.status === 'verified') return '<span class="pill verified"><svg class="ic"><use href="#i-shield"/></svg>Vérifié</span>';
   if (v.status === 'pending') return '<span class="pill pending"><svg class="ic"><use href="#i-clock"/></svg>Vérification en cours</span>';
   return '';
+}
+function insuranceLineHTML(trip) {
+  const st = trip.insurance_status || 'missing';
+  const exp = trip.insurance_expiry ? ' (expiration déclarée : ' + esc(trip.insurance_expiry) + ')' : '';
+  const base = ' Yaaden ne fournit aucune assurance et ne promet aucune couverture : en cas de sinistre, c\u2019est l\u2019assurance du conducteur qui s\u2019applique.';
+  if (st === 'verified_document') return '<div class="verify-line ok"><svg class="ic"><use href="#i-shield"/></svg><span><b>Assurance : document contrôlé</b> par l\u2019équipe Yaaden' + exp + '.' + base + '</span></div>';
+  if (st === 'declared') return '<div class="verify-line pending"><svg class="ic"><use href="#i-clock"/></svg><span><b>Assurance déclarée</b> par le conducteur, document pas encore contrôlé' + exp + '.' + base + '</span></div>';
+  if (st === 'expired') return '<div class="verify-line none"><svg class="ic"><use href="#i-shield"/></svg><span><b>Assurance déclarée expirée.</b>' + base + '</span></div>';
+  return '<div class="verify-line none"><svg class="ic"><use href="#i-shield"/></svg><span><b>Assurance non déclarée</b> par le conducteur.' + base + '</span></div>';
 }
 function verifyLineHTML(v) {
   if (v.status === 'verified') return '<div class="verify-line ok"><svg class="ic"><use href="#i-shield"/></svg><span><b>Conducteur vérifié</b> — pièce d\u2019identité et permis contrôlés par l\u2019équipe Yaaden.</span></div>';
@@ -1626,7 +1637,7 @@ function renderDetail() {
   const v = driverVerification(trip);
   let html = '<h2 id="detail-title">' + esc(trip.from) + ' → ' + esc(trip.to) + '</h2>' +
     '<p class="detail-route"><b>' + esc(prettyDate(trip.date)) + '</b> · départ à <b>' + esc(trip.time) + '</b></p>' +
-    verifyLineHTML(v) +
+    verifyLineHTML(v) + insuranceLineHTML(trip) +
     '<div class="detail-driver">' + avatarHTML(trip.driver) +
       '<div class="driver-info"><div class="driver-name">' + esc(trip.driver) + '</div>' +
       '<div class="driver-sub">' + esc(vehicleLabel(trip)) + '</div></div>' +
@@ -3044,7 +3055,9 @@ function init() {
     const fieldMap = { 'verify-license': 'license_number', 'verify-license-expiry': 'license_expiry',
       'verify-brand': 'vehicle_brand', 'verify-model': 'vehicle_model',
       'verify-color': 'vehicle_color', 'verify-registration-expiry': 'registration_expiry',
-      'verify-insurance-expiry': 'insurance_expiry' };
+      'verify-insurance-expiry': 'insurance_expiry',
+      'verify-insurance-company': 'insurance_company',
+      'verify-insurance-policy': 'insurance_policy_number' };
     Object.keys(fieldMap).forEach(function (id) {
       const el = document.getElementById(id);
       if (el && el.value.trim()) driverFields[fieldMap[id]] = el.value.trim();

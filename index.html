@@ -65,6 +65,12 @@
     <symbol id="i-chev" viewBox="0 0 24 24"><path d="M9 6 l6 6 -6 6" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 12 a8 8 0 0 1-8 8 H4 l2.3-2.7 A8 8 0 1 1 21 12 Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="9" cy="12" r="1.1" fill="currentColor"/><circle cx="12.5" cy="12" r="1.1" fill="currentColor"/><circle cx="16" cy="12" r="1.1" fill="currentColor"/></symbol>
     <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16 v-5 a6 6 0 0 1 12 0 v5 l1.5 3 h-15 Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M10 21 a2.2 2.2 0 0 0 4 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="i-plus-plain" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></symbol>
+    <symbol id="i-flag" viewBox="0 0 24 24"><path d="M5.5 21V4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M5.5 4.5c4-2 7 2 12 0v8c-5 2-8-2-12 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+    <symbol id="i-share" viewBox="0 0 24 24"><circle cx="6" cy="12" r="2.8" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="17.5" cy="5.5" r="2.8" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="17.5" cy="18.5" r="2.8" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8.5 10.8l6.4-3.9M8.5 13.2l6.4 3.9" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+    <symbol id="i-doc" viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M14 3v4h4M10 12h5M10 16h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-send" viewBox="0 0 24 24"><path d="M21 3 L10 14 M21 3 L14 21 l-4-7 -7-4 Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
     <symbol id="yaa-avatar" viewBox="0 0 64 64">
       <circle cx="32" cy="32" r="30" fill="url(#yaaden-grad)"/>
@@ -118,14 +124,14 @@
           <button type="button" class="seg-btn active" data-search-type="ville" role="tab">En ville · Conakry</button>
           <button type="button" class="seg-btn" data-search-type="inter" role="tab">Entre villes</button>
         </div>
-        <label class="field">
+        <label class="field field-station station-from">
           <span class="field-label"><svg class="ic"><use href="#i-pin"/></svg> Départ</span>
           <select id="from" required></select>
         </label>
         <button type="button" class="swap-btn" id="swap-btn" aria-label="Inverser départ et arrivée">
           <svg class="ic"><use href="#i-swap"/></svg>
         </button>
-        <label class="field">
+        <label class="field field-station station-to">
           <span class="field-label"><svg class="ic"><use href="#i-pin"/></svg> Arrivée</span>
           <select id="to" required></select>
         </label>
@@ -153,8 +159,9 @@
       </form>
 
       <section class="corridors-section" aria-labelledby="corridors-title">
-        <div class="section-head"><h2 class="kicker" id="corridors-title">Corridors populaires</h2></div>
+        <div class="section-head"><h2 class="kicker" id="corridors-title">Les lignes Yaaden</h2></div>
         <div id="corridors" class="corridors"></div>
+        <p class="yaa-tip"><svg class="yaa-tip-avatar" aria-hidden="true"><use href="#yaa-avatar"/></svg><span><strong>Yaa :</strong> touchez une ligne, je vous montre les places libres.</span></p>
       </section>
 
       <div class="section-head"><h2>Je voyage…</h2></div>
@@ -208,7 +215,7 @@
 
       <footer class="app-footer">
         <img src="assets/digifind-logo.svg" alt="Digifind — Transformation digitale &amp; IA" class="footer-logo">
-        <p>Yaaden — version 8.0 · Un service de <strong>Digifind</strong><br><a href="cgu.html">Conditions d’utilisation</a> · <a href="privacy.html">Confidentialité</a></p>
+        <p>Yaaden — version 8.1 · Un service de <strong>Digifind</strong><br><a href="cgu.html">Conditions d’utilisation</a> · <a href="privacy.html">Confidentialité</a></p>
       </footer>
     </section>
 
@@ -222,6 +229,7 @@
         <img class="page-illu" src="assets/publier.svg" alt="Conducteur fier près de sa voiture, places libres signalées, prêt à publier son trajet" width="208" height="135" loading="lazy">
       </div>
       <form class="form-card" id="publish-form" autocomplete="off">
+        <p class="yaa-tip"><svg class="yaa-tip-avatar" aria-hidden="true"><use href="#yaa-avatar"/></svg><span><strong>Yaa :</strong> on prépare votre ligne en trois étapes, sans rien perdre en revenant en arrière.</span></p>
         <div id="publish-progress" class="publish-progress"></div>
         <div class="verify-note" id="publish-verify-note" hidden></div>
         <div class="segmented" role="tablist" aria-label="Type de trajet">
@@ -362,6 +370,7 @@
         <h2 class="verify-title"><svg class="ic"><use href="#i-shield"/></svg> Vérification conducteur</h2>
         <p class="verify-sub">La vérification est obligatoire pour publier un trajet : vos passagers voient le badge « Vérifié ».</p>
         <div id="verify-status"></div>
+        <div id="yaa-doc-tip"></div>
         <form id="verify-form" autocomplete="off">
           <label class="field">
             <span class="field-label"><svg class="ic"><use href="#i-car"/></svg> Plaque d'immatriculation</span>
@@ -439,7 +448,7 @@
       </div>
       <footer class="app-footer">
         <img src="assets/digifind-logo.svg" alt="Digifind — Transformation digitale &amp; IA" class="footer-logo">
-        <p>Yaaden — version 8.0<br>Un service de <strong>Digifind</strong> · <a href="cgu.html">Conditions d’utilisation</a> · <a href="privacy.html">Confidentialité</a></p>
+        <p>Yaaden — version 8.1<br>Un service de <strong>Digifind</strong> · <a href="cgu.html">Conditions d’utilisation</a> · <a href="privacy.html">Confidentialité</a></p>
       </footer>
     </section>
     <!-- ================= ÉCRAN : NOTIFICATIONS (Lot 4) ================= -->
@@ -458,7 +467,7 @@
       </div>
       <div id="notif-list" class="results" style="margin-top:14px"></div>
       <footer class="app-footer">
-        <p>Yaaden — version 8.0<br>Un service de <strong>Digifind</strong> · <a href="cgu.html">Conditions d’utilisation</a> · <a href="privacy.html">Confidentialité</a></p>
+        <p>Yaaden — version 8.1<br>Un service de <strong>Digifind</strong> · <a href="cgu.html">Conditions d’utilisation</a> · <a href="privacy.html">Confidentialité</a></p>
       </footer>
     </section>
 
@@ -469,27 +478,27 @@
         <p>Chargement du suivi…</p>
       </div>
       <footer class="app-footer">
-        <p>Yaaden — version 8.0 · Un service de <strong>Digifind</strong> · <a href="cgu.html">Conditions d’utilisation</a> · <a href="privacy.html">Confidentialité</a></p>
+        <p>Yaaden — version 8.1 · Un service de <strong>Digifind</strong> · <a href="cgu.html">Conditions d’utilisation</a> · <a href="privacy.html">Confidentialité</a></p>
       </footer>
     </section>
   </main>
 
   <!-- ====== Navigation basse ====== -->
   <nav class="bottomnav" aria-label="Navigation principale">
-    <button class="nav-btn active" data-screen="search" data-nav="home" type="button">
-      <svg class="ic"><use href="#i-home"/></svg><span>Accueil</span>
+    <button class="nav-btn active" data-screen="search" data-nav="home" type="button" aria-current="page">
+      <span class="nav-ico"><svg class="ic"><use href="#i-home"/></svg></span><span class="nav-lab">Accueil</span>
     </button>
     <button class="nav-btn" data-screen="search" data-nav="search" type="button">
-      <svg class="ic"><use href="#i-search"/></svg><span>Rechercher</span>
+      <span class="nav-ico"><svg class="ic"><use href="#i-search"/></svg></span><span class="nav-lab">Chercher</span>
     </button>
     <button class="nav-btn nav-cta" data-screen="publish" data-nav="publish" type="button">
-      <svg class="ic"><use href="#i-plus"/></svg><span>Publier</span>
+      <span class="nav-ico"><svg class="ic"><use href="#i-plus-plain"/></svg></span><span class="nav-lab">Publier</span>
     </button>
     <button class="nav-btn" data-screen="trips" data-nav="trips" type="button">
-      <svg class="ic"><use href="#i-ticket"/></svg><span>Réservations</span><span class="nav-dot" id="trips-dot" hidden></span>
+      <span class="nav-ico"><svg class="ic"><use href="#i-ticket"/></svg><span class="nav-badge" id="trips-badge" hidden>0</span></span><span class="nav-lab">Mes trajets</span>
     </button>
     <button class="nav-btn" data-screen="profile" data-nav="profile" type="button">
-      <svg class="ic"><use href="#i-user"/></svg><span>Profil</span>
+      <span class="nav-ico"><svg class="ic"><use href="#i-user"/></svg></span><span class="nav-lab">Profil</span>
     </button>
   </nav>
 
@@ -507,7 +516,7 @@
     <span class="chat-fab-dot" id="chat-fab-dot"></span>
   </button>
   <div class="chat-greeting" id="chat-greeting" hidden>
-    <button class="chat-greeting-close" id="chat-greeting-close" type="button" aria-label="Fermer">×</button>
+    <button class="chat-greeting-close" id="chat-greeting-close" type="button" aria-label="Fermer"><svg class="ic"><use href="#i-x"/></svg></button>
     <strong>Besoin d'aide ?</strong>
     <span>Yaa, votre assistante Yaaden, répond en quelques secondes.</span>
   </div>

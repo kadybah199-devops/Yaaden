@@ -1195,3 +1195,182 @@ button.trip-card:active{transform:scale(.99)}
 .form-note .ic{vertical-align:-3px;margin-right:4px}
 .hero p{text-shadow:0 1px 8px rgba(11,31,51,.9),0 0 2px rgba(11,31,51,.9)}
 .hero h1{text-shadow:0 2px 12px rgba(11,31,51,.85)}
+
+/* ============================================================
+   Yaaden v8.1 — mélange originalité + menu v2 (validés par Shahid,
+   17 décembre 2026) : le Fil à stations comme structure, Yaa en
+   une phrase, presqu'île en hero accueil/suivi, menu flottant
+   icône + intitulé dessous, cohérence mobile unique.
+   Système : type 28/24/20/17/15/13/11, grille 4/8/12/16/24,
+   rayons 12/16/20/28/pilule, ombres douce/portée, bordures 1px,
+   icônes trait 2px coins ronds, zéro emoji d'interface.
+   ============================================================ */
+:root{
+  --nav-h:118px;
+  --r-s:12px;--r-m:16px;--r-l:20px;--r-xl:28px;
+  --shadow-soft:0 2px 10px rgba(43,33,24,.06);
+  --shadow-float:0 14px 34px rgba(43,33,24,.22);
+}
+body{font-size:15px;line-height:1.45}
+.page-head h1{font-size:24px}
+.section-head h2{font-size:20px}
+.hero h1{font-size:28px}
+@media (min-width:640px){.hero h1{font-size:2.5rem}}
+
+/* ---------- Menu v2 : barre flottante, intitulé sous l'icône ---------- */
+.bottomnav{
+  bottom:calc(12px + env(safe-area-inset-bottom));
+  width:min(406px,calc(100% - 24px));height:auto;max-width:406px;
+  border-radius:var(--r-xl);box-shadow:var(--shadow-float);
+  background:rgba(255,255,255,.97);padding:10px 6px 8px;
+}
+.bottomnav::before{
+  content:"";position:absolute;top:31px;left:12%;right:12%;
+  border-top:3px dotted #D8C49C;z-index:0;pointer-events:none;
+}
+.nav-btn{
+  min-height:62px;justify-content:flex-end;gap:7px;padding:2px 0 4px;
+  font-size:11px;font-weight:600;line-height:1.1;border-radius:var(--r-m);
+  position:relative;z-index:1;transition:color .15s ease,transform .15s ease;
+}
+.nav-btn:active{transform:scale(.96)}
+.nav-ico{
+  width:46px;height:32px;border-radius:999px;display:grid;place-items:center;
+  background:#fff;position:relative;transition:background .15s ease;flex:none;
+}
+.nav-ico .ic{width:24px;height:24px}
+.nav-lab{white-space:nowrap}
+.nav-btn.active{color:var(--menthe-dark);font-weight:800}
+.nav-btn.active .nav-ico{background:var(--menthe-bg)}
+.nav-btn.active .nav-ico::after{
+  content:"";position:absolute;bottom:-7px;left:50%;transform:translateX(-50%);
+  width:6px;height:6px;border-radius:50%;background:var(--menthe-dark);
+}
+.nav-btn.active::after{display:none}
+.nav-btn[data-nav="search"].active{color:var(--menthe-dark)}
+.nav-btn[data-nav="search"].active .nav-ico{background:var(--menthe-bg)}
+.nav-cta{color:var(--terre);font-weight:800}
+.nav-cta .nav-ico{
+  width:56px;height:56px;border-radius:50%;background:var(--terre);color:#fff;
+  margin-top:-30px;border:3px solid var(--sable);
+  box-shadow:0 10px 22px rgba(180,74,31,.42);
+}
+.nav-cta .nav-ico .ic{width:28px;height:28px;padding:0;background:none;border:none;box-shadow:none;margin:0}
+.nav-cta.active{color:var(--terre)}
+.nav-cta.active .nav-ico{background:var(--terre)}
+.nav-cta.active .nav-ico::after{display:none}
+.nav-badge{
+  position:absolute;top:-6px;right:2px;min-width:20px;height:20px;padding:0 4px;
+  border-radius:999px;background:var(--terre);color:#fff;border:2px solid #fff;
+  font-size:11px;font-weight:800;line-height:16px;text-align:center;
+}
+@media (max-width:400px){
+  .bottomnav{width:calc(100% - 16px)}
+  .nav-btn{font-size:11px}
+  .nav-lab{letter-spacing:-.01em}
+}
+
+/* ---------- Le Fil : stations recherche, cartes, publication ---------- */
+.search-card .field-station{position:relative;padding-left:36px}
+.search-card .field-station::before{
+  content:"";position:absolute;left:7px;top:44px;width:14px;height:14px;
+  border-radius:50%;border:4px solid var(--vert);background:#fff;z-index:1;
+}
+.search-card .station-to::before{border-color:var(--terre);border-radius:4px}
+.search-card .station-from::after{
+  content:"";position:absolute;left:16px;top:66px;bottom:-30px;
+  border-left:3px dotted var(--menthe-dark);
+}
+.route-visual{position:relative}
+.rv-line{position:relative}
+.rv-car{
+  position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);
+  background:#fff;padding:0 4px;color:var(--menthe-dark);display:grid;place-items:center;
+}
+.rv-car .ic{width:20px;height:20px}
+.detail-fil{margin:4px 0 14px}
+.publish-steps{position:relative}
+.publish-steps::before{
+  content:"";position:absolute;top:26px;left:14%;right:14%;
+  border-top:3px dotted var(--menthe-dark);z-index:0;pointer-events:none;
+}
+.publish-steps li{position:relative;z-index:1}
+.publish-step-btn{background:var(--card)}
+.corridors .corridor-card{min-height:72px}
+
+/* ---------- Yaa en une phrase ---------- */
+.yaa-tip{
+  display:flex;gap:12px;align-items:center;background:var(--menthe-bg);
+  border-radius:var(--r-l);padding:12px 14px;margin:16px 0;
+  font-size:.92rem;font-weight:600;line-height:1.5;color:var(--ink);
+}
+.yaa-tip strong{color:var(--menthe-dark)}
+.yaa-tip-avatar{width:46px;height:46px;border-radius:50%;flex:none}
+.corridors-section .yaa-tip{margin:14px 0 0}
+.payment-box .yaa-tip,.live-panel .yaa-tip{margin:12px 0 0;background:var(--card)}
+
+/* ---------- Ticket vivant : Mes trajets + code très grand ---------- */
+.booking-card .trip-card{border-radius:var(--r-xl)}
+.ticket-status{
+  display:inline-flex;align-items:center;gap:6px;margin:0 0 8px;
+  font-size:12px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;
+}
+.ticket-status::before{content:"";width:8px;height:8px;border-radius:50%;background:currentColor}
+.ticket-status.status-en-cours,.ticket-status.status-a-venir{color:var(--menthe-dark)}
+.ticket-status.status-terminees{color:var(--muted)}
+.ticket-status.status-annulees{color:var(--terre)}
+.ticket-code{
+  background:#fff;border:1px solid var(--border);border-radius:var(--r-xl);
+  box-shadow:var(--shadow-soft);padding:16px;margin-top:12px;text-align:center;
+  position:relative;
+}
+.ticket-code::before,.ticket-code::after{
+  content:"";position:absolute;top:50%;width:26px;height:26px;border-radius:50%;
+  background:var(--sable);transform:translateY(-50%);
+}
+.ticket-code::before{left:-14px}
+.ticket-code::after{right:-14px}
+.ticket-code span{display:block;font-size:13px;font-weight:700;color:var(--muted)}
+.ticket-code strong{
+  display:block;font-size:48px;letter-spacing:.18em;font-weight:800;color:var(--vert);
+  font-family:ui-monospace,'SF Mono',Menlo,Consolas,monospace;line-height:1.2;
+}
+.meeting-code strong{font-size:48px;letter-spacing:.18em}
+
+/* ---------- Presqu'île au suivi ---------- */
+.live-presquile{
+  border-radius:var(--r-xl);overflow:hidden;background:var(--nuit);
+  margin:0 0 12px;box-shadow:var(--shadow-soft);
+}
+.live-presquile img{display:block;width:100%;height:104px;object-fit:cover;object-position:center bottom}
+#suivi-body::before{display:none}
+.live-panel{border-radius:var(--r-l)}
+
+/* ---------- Cohérence : boutons, cartes, badges, en-têtes, feuille ---------- */
+.btn{min-height:56px;transition:transform .15s ease,background .15s ease}
+.btn-small{min-height:48px}
+.btn-outline{background:#fff;color:var(--vert);border:2px solid var(--vert)}
+.btn-danger{background:var(--terre);color:#fff;border-color:var(--terre)}
+.btn-sos{background:var(--terre);border-color:var(--terre)}
+.btn-navy{background:#fff;color:var(--vert);border:2px solid var(--vert)}
+.trip-card,.form-card,.search-card,.notif-item,.passenger-row,.info-item{box-shadow:var(--shadow-soft)}
+.search-card{border-radius:var(--r-xl);box-shadow:var(--shadow-float)}
+.hero{border-radius:var(--r-xl)}
+.sheet{
+  bottom:calc(104px + env(safe-area-inset-bottom));
+  width:min(560px,calc(100% - 16px));max-height:calc(100dvh - 124px);
+  border-radius:var(--r-xl);border-bottom:1px solid var(--border);
+}
+.sheet-handle{width:44px}
+.sheet-close{width:48px;height:48px}
+.rate-star{color:#D8C7A8;display:grid;place-items:center}
+.rate-star .ic{width:30px;height:30px}
+.rate-star.on{color:var(--dore)}
+.chat-fab{bottom:calc(var(--nav-h) + env(safe-area-inset-bottom))}
+.chat-greeting{bottom:calc(var(--nav-h) + env(safe-area-inset-bottom) + 72px)}
+.chat-panel{bottom:calc(var(--nav-h) + env(safe-area-inset-bottom))}
+.toast{bottom:calc(var(--nav-h) + env(safe-area-inset-bottom))}
+@media (max-width:400px){
+  .sheet{width:calc(100% - 12px)}
+  .ticket-code strong{font-size:42px}
+}

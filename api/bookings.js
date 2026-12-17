@@ -10,7 +10,8 @@ import { send, handleOptions, requireToken, adminOk, clean, newId, readBody,
   rejectOversized, validPhone,
   getJson, putJson, listJson, todayISO,
   requireDevice, rateLimited, clientIp, logAdmin,
-  accountFromSession, accountIdForDevice, driverKey, blockedDriverKeys } from './_lib.js';
+  accountFromSession, accountIdForDevice, driverKey, blockedDriverKeys,
+  pgEnabled, withTransaction, lockRide, lockBooking } from './_lib.js';
 
 const MAX = { id: 60, name: 80, phone: 30 };
 const MAX_ACTIVE_BOOKINGS = 10;
@@ -128,6 +129,24 @@ export default async function handler(req, res) {
     if (!Number.isInteger(seats) || seats < 1 || seats > 8) {
       return send(res, 400, { ok: false, error: 'Nombre de places invalide (1 à 8).' });
     }
+    /* Postgres : toute la réservation en transaction, verrou exclusif
+       sur la ligne du trajet — la dernière place ne peut être vendue
+       qu'une fois, même en réservations simultanées. */
+    if (pgEnabled() && !req._pgTx) {
+      req._pgTx = true;
+      try {
+        return await withTransaction(async () => {
+          await lockRide(rideId);
+          return handler(req, res);
+        });
+      } catch (e) {
+        if (e && e.code === '23505') {
+          return send(res, 409, { ok: false, error: 'Vous avez déjà une réservation sur ce trajet.', code: 'duplicate_booking' });
+        }
+        console.error('bookings: transaction impossible', e);
+        return send(res, 500, { ok: false, error: 'Réservation impossible pour le moment.' });
+      }
+    }
     if (!(await requireDevice(req, res, passengerId, t))) return;
     if (rateLimited('book:' + passengerId, 10, 60 * 60 * 1000) ||
         rateLimited('book-ip:' + clientIp(req), 30, 60 * 60 * 1000)) {
@@ -211,6 +230,21 @@ export default async function handler(req, res) {
     const id = typeof q.id === 'string' ? q.id : '';
     if (!/^[A-Za-z0-9-]+$/.test(id)) {
       return send(res, 400, { ok: false, error: 'Identifiant invalide.' });
+    }
+    /* Postgres : annulation en transaction (verrou réservation puis
+       trajet) — idempotence garantie même en annulations simultanées. */
+    if (pgEnabled() && !req._pgTx) {
+      req._pgTx = true;
+      try {
+        return await withTransaction(async () => {
+          const locked = await lockBooking(id);
+          if (locked && locked.ride_id) await lockRide(locked.ride_id);
+          return handler(req, res);
+        });
+      } catch (e) {
+        console.error('bookings: transaction annulation impossible', e);
+        return send(res, 500, { ok: false, error: 'Annulation impossible pour le moment.' });
+      }
     }
     const booking = await getJson('bookings/' + id + '.json', t);
     if (!booking) return send(res, 404, { ok: false, error: 'Réservation introuvable.' });

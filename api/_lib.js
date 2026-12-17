@@ -2,6 +2,8 @@
 // Stockage : magasin Blob privé « yaaden-data », un fichier JSON par objet.
 // Le jeton vit dans BLOB_READ_WRITE_TOKEN (Vercel), jamais dans le code.
 import { list, get, put, del } from '@vercel/blob';
+import { pgEnabled, pgGetJson, pgPutJson, pgDel, pgListJson } from './_pg.js';
+export { withTransaction, lockRide, lockBooking, pgEnabled } from './_pg.js';
 import { createHash, createHmac, timingSafeEqual, randomBytes, randomInt } from 'node:crypto';
 
 /* CORS : l'application Android (Capacitor) appelle ces API depuis une autre
@@ -34,6 +36,7 @@ export function token() {
 }
 
 export function requireToken(res) {
+  if (pgEnabled()) return 'postgres';
   const t = token();
   if (!t) {
     send(res, 500, { ok: false, error: 'Stockage non configuré.' });
@@ -143,6 +146,7 @@ export function validId(value) {
    (une vérification validée restait « en attente », un trajet annulé restait
    « actif »). On réessaie 3 fois avant de conclure à l'absence. */
 export async function getJson(pathname, t) {
+  if (pgEnabled()) return pgGetJson(pathname);
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const result = await get(pathname, { access: 'private', token: t, useCache: false });
@@ -156,6 +160,7 @@ export async function getJson(pathname, t) {
 }
 
 export async function putJson(pathname, obj, t) {
+  if (pgEnabled()) return pgPutJson(pathname, obj);
   await put(pathname, JSON.stringify(obj), {
     access: 'private',
     contentType: 'application/json',
@@ -166,11 +171,13 @@ export async function putJson(pathname, obj, t) {
 }
 
 export async function delBlob(pathname, t) {
+  if (pgEnabled()) return pgDel(pathname);
   await del(pathname, { token: t });
 }
 
 /* Liste tous les objets JSON sous un préfixe (plus récents d'abord). */
 export async function listJson(prefix, t) {
+  if (pgEnabled()) return pgListJson(prefix);
   const out = [];
   let cursor;
   let hasMore = true;

@@ -38,6 +38,7 @@ export default async function handler(req, res) {
         created_at: r.created_at,
         reporter_id: r.reporter_id,
         ride_id: r.ride_id || null,
+        booking_id: r.booking_id || null,
         target_driver_key: r.target_driver_key || null,
         target_name: r.target_name || '',
         target_phone: r.target_phone || '',
@@ -90,6 +91,7 @@ export default async function handler(req, res) {
   /* ---------- Signalement ---------- */
   const reporterId = clean(b.reporter_id, 60);
   const rideId = typeof b.ride_id === 'string' ? b.ride_id : '';
+  const bookingId = typeof b.booking_id === 'string' ? b.booking_id : '';
   const targetName = clean(b.target_name, 80);
   const targetPhone = clean(b.target_phone, 30);
   const reason = clean(b.reason, 120);
@@ -99,6 +101,9 @@ export default async function handler(req, res) {
   }
   if (rideId && !/^[A-Za-z0-9-]+$/.test(rideId)) {
     return send(res, 400, { ok: false, error: 'Trajet invalide.' });
+  }
+  if (bookingId && !/^[A-Za-z0-9-]+$/.test(bookingId)) {
+    return send(res, 400, { ok: false, error: 'Réservation invalide.' });
   }
   if (targetPhone && !validPhone(targetPhone)) {
     return send(res, 400, { ok: false, error: 'Téléphone signalé invalide.' });
@@ -127,6 +132,7 @@ export default async function handler(req, res) {
       reporter_id: reporterId,
       account_id: await accountIdForDevice(reporterId, t),
       ride_id: rideId || null,
+      booking_id: bookingId || null,
       target_driver_key: targetDriverKey,
       target_name: resolvedName,
       target_phone: targetPhone,

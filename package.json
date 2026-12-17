@@ -1,11 +1,12 @@
 {
   "dependencies": {
     "@vercel/blob": "^2.9.0",
-    "pg": "^8.23.1"
+    "pg": "^8.23.1",
+    "web-push": "^4.0.0"
   },
   "description": "Yaaden — covoiturage en Guinée. Site statique + fonctions serverless Vercel (trajets, réservations, alertes d'arrivée, vérifications partagés entre téléphones).",
   "name": "yaaden",
   "private": true,
   "type": "module",
-  "version": "7.7.0"
+  "version": "7.8.0"
 }

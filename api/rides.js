@@ -16,6 +16,7 @@ import { send, handleOptions, requireToken, adminOk, clean, newId, readBody,
   placeCoords, validGuineaCoords, meetingCoords, destCoords,
   clearRideLocation } from './_lib.js';
 import { vehicleSummary } from './verifications.js';
+import { notifyDevice, addSystemMessage, rideLabel } from './_notify.js';
 
 const SCOPES = ['ville', 'inter'];
 const MAX = { driver_id: 60, name: 80, phone: 30, plate: 20, place: 40,
@@ -287,6 +288,16 @@ export default async function handler(req, res) {
     if (!ride) return send(res, 404, { ok: false, error: 'Trajet introuvable.' });
     if (adminOk(req)) {
       try {
+        /* Lot 4 : prévenir les passagers confirmés avant suppression. */
+        const before = await listJson('bookings/', t);
+        for (const bk of before.filter((x) => x.ride_id === id && x.status === 'confirmed')) {
+          await notifyDevice(bk.passenger_id, {
+            type: 'ride_cancelled', title: 'Trajet annulé',
+            body: 'Le trajet ' + rideLabel(ride) +
+              ' a été annulé par l’équipe Yaaden. Cherchez un autre départ dans l’application.',
+            url: '/', ride_id: id, booking_id: bk.id,
+          }, t);
+        }
         await delBlob('rides/' + id + '.json', t);
         const bookings = await listJson('bookings/', t);
         for (const bk of bookings.filter((x) => x.ride_id === id)) {
@@ -332,6 +343,20 @@ export default async function handler(req, res) {
     ride.version = (ride.version || 1) + 1;
     try {
       await putJson('rides/' + id + '.json', ride, t);
+      /* Lot 4 : prévenir chaque passager confirmé (centre + push + fil). */
+      const all = await listJson('bookings/', t);
+      for (const bk of all.filter((x) => x.ride_id === id && x.status === 'confirmed')) {
+        await addSystemMessage(bk,
+          'Le conducteur a annulé ce trajet (' + rideLabel(ride) + '). ' +
+          'Ce fil reste lisible mais fermé aux nouveaux messages. ' +
+          'Aucun paiement n’est dû pour un trajet annulé.', t);
+        await notifyDevice(bk.passenger_id, {
+          type: 'ride_cancelled', title: 'Trajet annulé par le conducteur',
+          body: 'Le trajet ' + rideLabel(ride) +
+            ' est annulé. Cherchez un autre départ dans l’application.',
+          url: '/', ride_id: id, booking_id: bk.id,
+        }, t);
+      }
       return send(res, 200, { ok: true });
     } catch (e) {
       console.error('rides: annulation impossible', e);

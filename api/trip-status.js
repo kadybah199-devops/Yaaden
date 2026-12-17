@@ -20,6 +20,7 @@ import { send, handleOptions, requireToken, adminOk, clean, readBody,
   hashSecret, newSecret, newMeetingCode, validGuineaCoords,
   meetingCoords, destCoords, freshLocation, tripAlerts,
   haversineKm, clearRideLocation, finiteNumber } from './_lib.js';
+import { notifyDevice, rideLabel } from './_notify.js';
 
 const STATUSES = ['idle', 'arriving', 'arrived'];
 const SHARE_TTL_MS = 3 * 60 * 60 * 1000;
@@ -222,9 +223,27 @@ export default async function handler(req, res) {
     if (ride.trip_status === 'in_progress' || ride.trip_status === 'finished') {
       return send(res, 409, { ok: false, error: 'Le trajet a déjà démarré.', code: 'already_started' });
     }
+    const previousStatus = ride.trip_status || 'idle';
     ride.trip_status = status;
     ride.trip_status_at = status === 'idle' ? null : new Date().toISOString();
     if (!(await saveRide(res, ride, t))) return;
+    /* Lot 4 : conducteur en approche / arrivé -> passagers confirmés
+       (centre + push), seulement quand le statut change vraiment. */
+    if (status !== previousStatus &&
+        (status === 'arriving' || status === 'arrived')) {
+      const passengers = await confirmedBookings(rideId, t);
+      for (const bk of passengers) {
+        await notifyDevice(bk.passenger_id, {
+          type: status === 'arrived' ? 'driver_arrived' : 'driver_arriving',
+          title: status === 'arrived'
+            ? 'Votre conducteur est arrivé' : 'Votre conducteur approche',
+          body: rideLabel(ride) + (ride.meeting
+            ? ' — rendez-vous : ' + ride.meeting : '') +
+            '. Montrez votre code de rendez-vous au conducteur.',
+          url: '/', ride_id: rideId, booking_id: bk.id,
+        }, t);
+      }
+    }
     return send(res, 200, { ok: true, trip_status: status, trip_status_at: ride.trip_status_at });
   }
 

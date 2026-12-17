@@ -1,4 +1,5 @@
--- Yaaden — schéma Postgres cible (Lot 2, prêt à brancher, NON activé).
+-- Yaaden — schéma Postgres (activé en production via api/_pg.js, qui
+-- applique le même DDL de façon idempotente ; ce fichier est la référence).
 -- Les identifiants sont en TEXT pour reprendre tels quels les ids actuels
 -- du magasin Blob (migration idempotente, voir migrate-from-blob.js).
 -- Application : psql "$DATABASE_URL" -f db/schema.sql
@@ -187,6 +188,59 @@ CREATE TABLE IF NOT EXISTS audit_log (
   details    JSONB NOT NULL DEFAULT '{}'::jsonb
 );
 CREATE INDEX IF NOT EXISTS idx_audit_at ON audit_log(at DESC);
+
+-- ---------- Lot 4 : notifications, push, messagerie, paiement espèces ----------
+CREATE TABLE IF NOT EXISTS notifications (
+  id         TEXT PRIMARY KEY,
+  device_id  TEXT NOT NULL,
+  account_id TEXT REFERENCES accounts(id) ON DELETE SET NULL,
+  type       TEXT NOT NULL DEFAULT 'info',
+  title      TEXT NOT NULL,
+  body       TEXT NOT NULL DEFAULT '',
+  url        TEXT NOT NULL DEFAULT '/',
+  ride_id    TEXT REFERENCES rides(id) ON DELETE SET NULL,
+  booking_id TEXT REFERENCES bookings(id) ON DELETE SET NULL,
+  dedupe_key TEXT,
+  read_at    TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  data       JSONB NOT NULL DEFAULT '{}'::jsonb
+);
+CREATE INDEX IF NOT EXISTS idx_notifications_device
+  ON notifications(device_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_notifications_account
+  ON notifications(account_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+  id         TEXT PRIMARY KEY,              -- empreinte SHA-256 de l'endpoint
+  device_id  TEXT NOT NULL,
+  account_id TEXT REFERENCES accounts(id) ON DELETE SET NULL,
+  endpoint   TEXT NOT NULL UNIQUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  data       JSONB NOT NULL DEFAULT '{}'::jsonb  -- clés p256dh/auth du navigateur
+);
+CREATE INDEX IF NOT EXISTS idx_push_subs_device ON push_subscriptions(device_id);
+CREATE INDEX IF NOT EXISTS idx_push_subs_account ON push_subscriptions(account_id);
+
+CREATE TABLE IF NOT EXISTS messages (
+  id          TEXT PRIMARY KEY,             -- <booking_id>/<message_id>
+  booking_id  TEXT REFERENCES bookings(id) ON DELETE SET NULL,
+  ride_id     TEXT REFERENCES rides(id) ON DELETE SET NULL,
+  sender_role TEXT NOT NULL CHECK (sender_role IN ('driver','passenger','system')),
+  sender_name TEXT NOT NULL DEFAULT '',
+  text        TEXT NOT NULL,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  data        JSONB NOT NULL DEFAULT '{}'::jsonb
+);
+CREATE INDEX IF NOT EXISTS idx_messages_booking ON messages(booking_id, created_at);
+
+-- Paiement espèces déclaré (Yaaden n'encaisse pas) + signalement lié à un fil.
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS payment_status TEXT NOT NULL DEFAULT 'unpaid';
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS payment_method TEXT NOT NULL DEFAULT 'cash';
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS payment_amount_gnf INTEGER;
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS payment_price_per_seat_gnf INTEGER;
+ALTER TABLE reports ADD COLUMN IF NOT EXISTS booking_id
+  TEXT REFERENCES bookings(id) ON DELETE SET NULL;
 
 COMMIT;
 

@@ -1,7 +1,8 @@
 /* Yaaden — covoiturage en Guinée. Un service Digifind.
-   V7 : backend partagé (Vercel + Blob) — trajets, réservations, alertes
-   d'arrivée et vérifications visibles par tous les téléphones. Hors ligne,
-   l'appli continue avec la démo et les données locales. */
+   V7.7 : backend partagé, comptes téléphone, avis/signalements, et Lot 3 —
+   carte OpenStreetMap, suivi de trajet (position du conducteur partagée sur
+   activation, code de rendez-vous, lien de suivi révocable, SOS). Hors ligne,
+   l'appli continue avec les données locales. */
 'use strict';
 
 /* ---------- Constantes ---------- */
@@ -21,6 +22,14 @@ const LS_ACCOUNT = 'yaaden_account_v1';   /* profil compte vérifié */
 const LS_BLOCKED = 'yaaden_blocked_v1';   /* clés conducteurs bloqués */
 const LS_RATED = 'yaaden_rated_v1';       /* réservations déjà notées */
 const LS_SECRET = 'yaaden_device_secret_v1';
+const LS_SOS_CONTACT = 'yaaden_sos_contact_v1'; /* proche à appeler (SOS), local uniquement */
+const LS_SHARE_LINKS = 'yaaden_share_links_v1'; /* liens de suivi créés, pour révocation */
+const LS_MEETING_CODES = 'yaaden_meeting_codes_v1'; /* codes de rendez-vous reçus à la réservation */
+/* Leaflet + tuiles OpenStreetMap : gratuits, sans clé API. Chargés paresseusement,
+   uniquement quand une carte s'affiche (sobriété données). */
+const LEAFLET_JS = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
+const LEAFLET_CSS = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
+const OSM_TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 /* API du backend partagé (adresse absolue : l'appli Android appelle le site). */
 const API_BASE = 'https://yaaden.vercel.app/api';
 /* WhatsApp d'assistance Yaaden (équipe Digifind à Conakry). */
@@ -222,15 +231,21 @@ function mapServerRide(r) {
     rating_avg: (r.rating_avg === undefined ? null : r.rating_avg),
     rating_count: r.rating_count || 0,
     vehicle: r.vehicle || null,
+    meeting_lat: (r.meeting_lat === undefined ? null : r.meeting_lat),
+    meeting_lng: (r.meeting_lng === undefined ? null : r.meeting_lng),
+    dest_lat: (r.dest_lat === undefined ? null : r.dest_lat),
+    dest_lng: (r.dest_lng === undefined ? null : r.dest_lng),
     trip_status: r.trip_status || 'idle', status: r.status || 'active'
   };
 }
 /* Fusionne les réservations du serveur dans la liste locale (affichage). */
 function mergeServerBookings() {
   const localOnly = bookings.filter(function (b) { return !b.serverBookingId; });
+  const storedCodes = loadJSON(LS_MEETING_CODES, {});
   const fromServer = serverBookings.map(function (b) {
     return { id: 'sb-' + b.id, serverBookingId: b.id, tripId: 'srv-' + b.ride_id,
       seats: b.seats, at: b.created_at, passenger_verified: !!b.passenger_verified,
+      meeting_code: b.meeting_code || storedCodes[b.ride_id] || null,
       rideSummary: b.ride || null };
   });
   bookings = localOnly.concat(fromServer);
@@ -248,6 +263,8 @@ async function syncPending() {
           type: trip.type, from: trip.from, to: trip.to, date: trip.date,
           time: trip.time, price: trip.price, seats: trip.seats,
           options: trip.options || [], meeting: trip.meeting || '',
+          meeting_lat: (trip.meeting_lat === undefined ? null : trip.meeting_lat),
+          meeting_lng: (trip.meeting_lng === undefined ? null : trip.meeting_lng),
           desc: trip.desc || '', car: trip.car || ''
         }) });
       if (res.data && res.data.ok && res.data.ride) {
@@ -462,6 +479,719 @@ function arrivalStatusHTML(trip) {
   if (s === 'arriving') return '<div class="arrival-status arriving"><svg class="ic"><use href="#i-car"/></svg><span><b>Le conducteur arrive</b> — il est tout près.</span></div>';
   return '<div class="arrival-status idle"><svg class="ic"><use href="#i-clock"/></svg><span>Le conducteur vous préviendra quand il sera à côté.</span></div>';
 }
+
+
+/* ---------- Lot 3 : carte, suivi de trajet, SOS ---------- */
+/* Carte Leaflet + tuiles OpenStreetMap (gratuites, sans clé), chargée
+   paresseusement uniquement quand une carte s'affiche. Si Leaflet ou les
+   tuiles sont injoignables, repli propre : coordonnées + lien OpenStreetMap. */
+let leafletPromise = null;
+const liveMaps = {};       /* id conteneur -> instance Leaflet */
+const mapSignatures = {};  /* id conteneur -> signature des points affichés */
+const liveData = {};       /* serverId -> dernière réponse GET /trip-status */
+const liveTimers = {};     /* id panneau -> minuteur de polling */
+const liveLastPoll = {};   /* serverId -> horodatage du dernier polling */
+const livePrevStatus = {}; /* serverId -> statut précédent (notifications) */
+const panelTrips = {};     /* id panneau -> instantané du trajet */
+let shareLinks = loadJSON(LS_SHARE_LINKS, {});
+let sharingState = { rideId: null, watchId: null, lastSent: 0, active: false };
+let suiviTimer = null;
+let currentSosTripId = null;
+
+function loadLeaflet() {
+  if (window.L) return Promise.resolve(window.L);
+  if (leafletPromise) return leafletPromise;
+  leafletPromise = new Promise(function (resolve, reject) {
+    const css = document.createElement('link');
+    css.rel = 'stylesheet';
+    css.href = LEAFLET_CSS;
+    document.head.appendChild(css);
+    const script = document.createElement('script');
+    script.src = LEAFLET_JS;
+    script.async = true;
+    const timer = setTimeout(function () { reject(new Error('Leaflet injoignable')); }, 8000);
+    script.onload = function () {
+      clearTimeout(timer);
+      if (window.L) resolve(window.L); else reject(new Error('Leaflet absent'));
+    };
+    script.onerror = function () { clearTimeout(timer); reject(new Error('Leaflet injoignable')); };
+    document.head.appendChild(script);
+  });
+  leafletPromise.catch(function () { leafletPromise = null; });
+  return leafletPromise;
+}
+function validCoord(lat, lng) {
+  return typeof lat === 'number' && typeof lng === 'number' &&
+    isFinite(lat) && isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
+}
+function fmtCoord(lat, lng) {
+  return lat.toFixed(5).replace('.', ',') + ', ' + lng.toFixed(5).replace('.', ',');
+}
+function osmLink(lat, lng) {
+  return 'https://www.openstreetmap.org/?mlat=' + lat + '&mlon=' + lng + '#map=15/' + lat + '/' + lng;
+}
+/* Coordonnées du rendez-vous et de la destination : précises si le serveur
+   les fournit, sinon approximatives (centre du lieu connu). */
+function tripCoords(trip) {
+  const fromC = placeCoords(trip.from);
+  const toC = placeCoords(trip.to);
+  const meeting = validCoord(trip.meeting_lat, trip.meeting_lng)
+    ? { lat: trip.meeting_lat, lng: trip.meeting_lng, precise: true }
+    : (fromC ? { lat: fromC[0], lng: fromC[1], precise: false } : null);
+  const dest = validCoord(trip.dest_lat, trip.dest_lng)
+    ? { lat: trip.dest_lat, lng: trip.dest_lng, precise: true }
+    : (toC ? { lat: toC[0], lng: toC[1], precise: false } : null);
+  return { meeting: meeting, dest: dest };
+}
+/* Estimation honnête : distance à vol d'oiseau × 1,3 (détours de route),
+   25 km/h en ville, 50 km/h entre villes. Toujours étiquetée « estimation ». */
+function estimateRoute(a, b, type) {
+  if (!a || !b) return null;
+  const km = haversineKm(a.lat, a.lng, b.lat, b.lng) * 1.3;
+  const speed = type === 'ville' ? 25 : 50;
+  return { km: km, minutes: Math.max(1, Math.round(km / speed * 60)) };
+}
+function fmtKm(km) {
+  if (km < 1) return Math.round(km * 1000) + ' m';
+  return km.toFixed(1).replace('.', ',') + ' km';
+}
+function fmtMinutes(min) {
+  if (min < 60) return min + ' min';
+  const h = Math.floor(min / 60), m = min % 60;
+  return h + ' h' + (m ? ' ' + pad(m) : '');
+}
+function estimateHTML(trip) {
+  const c = tripCoords(trip);
+  const est = estimateRoute(c.meeting, c.dest, trip.type);
+  if (!est) return '';
+  return '<p class="map-estimate"><svg class="ic"><use href="#i-car"/></svg> ' +
+    esc(trip.from) + ' → ' + esc(trip.to) + ' : environ <b>' + esc(fmtKm(est.km)) +
+    '</b>, <b>' + esc(fmtMinutes(est.minutes)) + '</b> de route (estimation).</p>';
+}
+function mapFallbackHTML(points) {
+  const items = points.map(function (pt) {
+    return '<li><b>' + esc(pt.label) + '</b> : ' + esc(fmtCoord(pt.lat, pt.lng)) +
+      (pt.precise === false ? ' (point approximatif)' : '') + '</li>';
+  }).join('');
+  const first = points[0];
+  return '<div class="map-fallback"><p><b>Carte</b> — si elle ne s’affiche pas ' +
+    '(connexion faible), voici les coordonnées :</p><ul>' + items + '</ul>' +
+    (first ? '<a class="btn btn-outline btn-small" href="' + osmLink(first.lat, first.lng) +
+      '" target="_blank" rel="noopener">Ouvrir dans OpenStreetMap</a>' : '') + '</div>';
+}
+/* Affiche une carte dans le conteneur (repli coordonnées d'abord, Leaflet
+   ensuite si le réseau le permet). points : [{lat,lng,label,kind,precise}] */
+function mountMap(elId, points) {
+  const el = document.getElementById(elId);
+  if (!el) return;
+  const pts = (points || []).filter(function (pt) { return pt && validCoord(pt.lat, pt.lng); });
+  const signature = pts.map(function (pt) {
+    return pt.kind + ':' + pt.lat.toFixed(5) + ',' + pt.lng.toFixed(5);
+  }).join('|');
+  if (mapSignatures[elId] === signature && el.innerHTML) return; /* déjà affichée */
+  mapSignatures[elId] = signature;
+  if (liveMaps[elId]) {
+    try { liveMaps[elId].remove(); } catch (e) {}
+    delete liveMaps[elId];
+  }
+  if (!pts.length) {
+    el.innerHTML = '<div class="map-fallback"><p>Coordonnées non disponibles pour ce trajet.</p></div>';
+    return;
+  }
+  el.innerHTML = mapFallbackHTML(pts);
+  loadLeaflet().then(function (L) {
+    const box = document.getElementById(elId);
+    if (!box || box !== el) return; /* écran quitté entre-temps */
+    box.innerHTML = '';
+    const map = L.map(box, { scrollWheelZoom: false });
+    liveMaps[elId] = map;
+    L.tileLayer(OSM_TILES, {
+      maxZoom: 18,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>'
+    }).addTo(map);
+    const colors = { meeting: '#00B894', dest: '#FFC531', driver: '#FF5A6E', me: '#4D9DE0' };
+    const latlngs = pts.map(function (pt) { return [pt.lat, pt.lng]; });
+    if (latlngs.length > 1) {
+      L.polyline(latlngs, { color: '#3DDC97', weight: 3, dashArray: '6 6' }).addTo(map);
+    }
+    pts.forEach(function (pt) {
+      L.circleMarker([pt.lat, pt.lng], {
+        radius: 9, color: '#0B1F33', weight: 2,
+        fillColor: colors[pt.kind] || '#3DDC97', fillOpacity: 1
+      }).addTo(map).bindPopup(esc(pt.label));
+    });
+    if (latlngs.length > 1) map.fitBounds(latlngs, { padding: [28, 28] });
+    else map.setView(latlngs[0], 14);
+    setTimeout(function () { try { map.invalidateSize(); } catch (e) {} }, 60);
+  }).catch(function () { /* repli coordonnées déjà affiché */ });
+}
+function tripMapPoints(trip, live) {
+  const c = tripCoords(trip);
+  const pts = [];
+  if (c.meeting) pts.push({ lat: c.meeting.lat, lng: c.meeting.lng, precise: c.meeting.precise,
+    kind: 'meeting', label: 'Rendez-vous : ' + (trip.meeting || trip.from) });
+  if (live && live.location && validCoord(live.location.lat, live.location.lng)) {
+    pts.push({ lat: live.location.lat, lng: live.location.lng, precise: true,
+      kind: 'driver', label: 'Conducteur : ' + trip.driver });
+  }
+  if (c.dest) pts.push({ lat: c.dest.lat, lng: c.dest.lng, precise: c.dest.precise,
+    kind: 'dest', label: 'Arrivée : ' + trip.to });
+  return pts;
+}
+
+/* ----- Suivi temps réel (polling 15 s, écran visible uniquement) ----- */
+const TRIP_STATUS_LABELS = {
+  idle: 'En attente du départ',
+  arriving: 'Le conducteur est en route',
+  arrived: 'Le conducteur est arrivé au rendez-vous',
+  in_progress: 'Trajet en cours',
+  finished: 'Trajet terminé'
+};
+function effectiveStatus(trip) {
+  const live = trip.serverId ? liveData[trip.serverId] : null;
+  return (live && live.trip_status) || trip.trip_status || 'idle';
+}
+function alertsHTML(trip) {
+  const live = trip.serverId ? liveData[trip.serverId] : null;
+  if (!live || !live.alerts || effectiveStatus(trip) !== 'in_progress') return '';
+  let html = '';
+  if (live.alerts.stopped_long) {
+    html += '<div class="live-alert" role="status"><svg class="ic"><use href="#i-clock"/></svg>' +
+      '<span><b>Le trajet semble arrêté depuis un moment.</b> C’est peut-être un embouteillage ' +
+      'ou une pause. Si vous êtes inquiet, contactez le conducteur ou utilisez le bouton SOS. ' +
+      'Yaaden ne peut pas intervenir directement sur place.</span></div>';
+  }
+  if (live.alerts.deviation) {
+    html += '<div class="live-alert" role="status"><svg class="ic"><use href="#i-pin"/></svg>' +
+      '<span><b>Le trajet semble s’écarter de l’itinéraire habituel.</b> Cela peut être un détour ' +
+      'normal (route coupée, dépose). Si quelque chose vous semble anormal, parlez-en au conducteur ' +
+      'ou utilisez le bouton SOS.</span></div>';
+  }
+  return html;
+}
+function sosButtonHTML(trip) {
+  const st = effectiveStatus(trip);
+  if (['arriving', 'arrived', 'in_progress'].indexOf(st) === -1) return '';
+  return '<button type="button" class="btn btn-sos btn-small" data-sos-open="' + esc(trip.id) + '">' +
+    '<svg class="ic"><use href="#i-shield"/></svg> SOS</button>';
+}
+async function fetchTripStatus(serverId) {
+  const res = await apiFetch('/trip-status?ride_id=' + encodeURIComponent(serverId));
+  if (res.status === 200 && res.data && res.data.ok !== false &&
+      (res.data.trip_status || res.data.location !== undefined)) {
+    return res.data;
+  }
+  if (res.status === 200 && res.data && res.data.trip_status) return res.data;
+  return null;
+}
+async function pollPanel(el) {
+  const serverId = el.dataset.rideId;
+  if (!serverId || document.hidden) return;
+  try {
+    const data = await fetchTripStatus(serverId);
+    if (!data) return;
+    liveLastPoll[serverId] = Date.now();
+    const prev = livePrevStatus[serverId];
+    liveData[serverId] = data;
+    livePrevStatus[serverId] = data.trip_status || 'idle';
+    /* Notification dans l'application quand le conducteur approche/arrive. */
+    if (el.dataset.liveKind.indexOf('passenger') === 0 && prev &&
+        prev !== data.trip_status &&
+        ['arriving', 'arrived', 'in_progress', 'finished'].indexOf(data.trip_status) !== -1) {
+      toast(TRIP_STATUS_LABELS[data.trip_status] + '.');
+    }
+    if (document.getElementById(el.id) === el) updateLivePanel(el);
+  } catch (e) { /* suivi momentanément indisponible : on garde le dernier état */ }
+}
+function attachLivePanels(root) {
+  if (!root) return;
+  root.querySelectorAll('.live-panel').forEach(function (el) {
+    if (liveTimers[el.id]) { clearInterval(liveTimers[el.id]); delete liveTimers[el.id]; }
+    const serverId = el.dataset.rideId;
+    if (!liveLastPoll[serverId] || Date.now() - liveLastPoll[serverId] > 10000) {
+      pollPanel(el);
+    }
+    liveTimers[el.id] = setInterval(function () {
+      if (document.getElementById(el.id) !== el) {
+        clearInterval(liveTimers[el.id]);
+        delete liveTimers[el.id];
+        return;
+      }
+      if (!document.hidden) pollPanel(el);
+    }, 15000);
+  });
+}
+function stopLivePolling(prefix) {
+  Object.keys(liveTimers).forEach(function (id) {
+    if (!prefix || id.indexOf(prefix) === 0) {
+      clearInterval(liveTimers[id]);
+      delete liveTimers[id];
+    }
+  });
+}
+function updateLivePanel(el) {
+  const trip = findTrip(el.dataset.tripId) || panelTrips[el.id];
+  if (!trip) return;
+  panelTrips[el.id] = trip;
+  const codeInput = el.querySelector('[data-driver-code]');
+  const codeVal = codeInput ? codeInput.value : '';
+  if (el.dataset.liveKind === 'driver') {
+    el.innerHTML = driverPanelInner(trip);
+  } else {
+    const booking = myBookingFor(trip.id);
+    el.innerHTML = passengerPanelInner(trip, booking, el.id);
+    mountMap('map-' + el.id, tripMapPoints(trip, liveData[trip.serverId]));
+  }
+  if (codeVal) {
+    const input = el.querySelector('[data-driver-code]');
+    if (input) input.value = codeVal;
+  }
+}
+async function postTripAction(payload) {
+  await ensureDevice();
+  const res = await apiFetch('/trip-status', { method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload) });
+  if (!res.data || !res.data.ok) {
+    throw new Error((res.data && res.data.error) || 'Action impossible pour le moment.');
+  }
+  return res.data;
+}
+function refreshPanelByRide(serverId) {
+  document.querySelectorAll('.live-panel').forEach(function (el) {
+    if (el.dataset.rideId === String(serverId)) updateLivePanel(el);
+  });
+}
+
+/* ----- Panneau conducteur (Mes trajets publiés avec réservations) ----- */
+function driverPanelHTML(trip) {
+  const id = 'live-driver-' + trip.serverId;
+  panelTrips[id] = trip;
+  return '<div class="live-panel" id="' + esc(id) + '" data-live-kind="driver" ' +
+    'data-ride-id="' + esc(trip.serverId) + '" data-trip-id="' + esc(trip.id) + '">' +
+    driverPanelInner(trip) + '</div>';
+}
+function driverPanelInner(trip) {
+  const live = liveData[trip.serverId] || {};
+  const st = effectiveStatus(trip);
+  const sharing = sharingState.active && sharingState.rideId === trip.serverId;
+  const present = !!live.driver_present_at;
+  const dis = function (cond) { return cond ? ' disabled' : ''; };
+  let html = '<div class="live-head"><strong>Suivi du trajet</strong>' +
+    '<span class="live-status">' + esc(TRIP_STATUS_LABELS[st] || st) + '</span></div>' +
+    alertsHTML(trip);
+  html += '<div class="live-actions">' +
+    (sharing
+      ? '<button type="button" class="btn btn-danger btn-small" data-live-action="stop-sharing" data-ride-id="' + esc(trip.serverId) + '">Arrêter le partage de position</button>'
+      : '<button type="button" class="btn btn-primary btn-small" data-live-action="share-location" data-ride-id="' + esc(trip.serverId) + '"' + dis(st === 'finished') + '><svg class="ic"><use href="#i-pin"/></svg> Partager ma position</button>') +
+    '<button type="button" class="btn btn-outline btn-small" data-live-action="en-route" data-ride-id="' + esc(trip.serverId) + '"' +
+      dis(st !== 'idle') + '>Je suis en route</button>' +
+    '<button type="button" class="btn btn-outline btn-small" data-live-action="arrived" data-ride-id="' + esc(trip.serverId) + '"' +
+      dis(st === 'arrived' || st === 'in_progress' || st === 'finished') + '>Je suis arrivé</button>' +
+    '<button type="button" class="btn btn-outline btn-small" data-live-action="presence" data-ride-id="' + esc(trip.serverId) + '"' +
+      dis(present || st === 'finished') + '>' + (present ? 'Présence confirmée ✓' : 'Je suis au rendez-vous') + '</button>' +
+    '</div>';
+  if (sharing) {
+    html += '<p class="live-note">Votre position est partagée avec vos passagers confirmés uniquement. ' +
+      'Elle s’arrête quand vous touchez « Arrêter », quittez cet écran ou terminez le trajet.</p>';
+  }
+  html += '<div class="live-start">' +
+    '<label class="field"><span class="field-label">Code du passager (4 chiffres, il vous le montre)</span>' +
+    '<input type="text" inputmode="numeric" maxlength="4" placeholder="1234" data-driver-code="' + esc(trip.serverId) + '"></label>' +
+    '<button type="button" class="btn btn-primary btn-small" data-live-action="start" data-ride-id="' + esc(trip.serverId) + '"' +
+      dis(st !== 'arrived') + '>Démarrer le trajet</button>' +
+    (st !== 'arrived' && st !== 'in_progress' && st !== 'finished'
+      ? '<p class="live-note">Signalez d’abord « Je suis arrivé », puis saisissez le code du passager pour démarrer.</p>' : '') +
+    '</div>' +
+    '<div class="live-actions">' +
+    '<button type="button" class="btn btn-navy btn-small" data-live-action="finish" data-ride-id="' + esc(trip.serverId) + '"' +
+      dis(st !== 'in_progress') + '>Terminer le trajet</button>' +
+    sosButtonHTML(trip) +
+    '</div>';
+  return html;
+}
+
+/* ----- Panneau passager (réservation confirmée) ----- */
+function passengerPanelHTML(trip, booking, suffix) {
+  const id = 'live-passenger' + (suffix ? '-' + suffix : '') + '-' + trip.serverId;
+  panelTrips[id] = trip;
+  return '<div class="live-panel" id="' + esc(id) + '" data-live-kind="passenger' +
+    (suffix ? '-' + suffix : '') + '" data-ride-id="' + esc(trip.serverId) +
+    '" data-trip-id="' + esc(trip.id) + '">' +
+    passengerPanelInner(trip, booking, id) + '</div>';
+}
+function passengerPanelInner(trip, booking, panelId) {
+  const live = liveData[trip.serverId] || {};
+  const st = effectiveStatus(trip);
+  const code = live.my_meeting_code || (booking && booking.meeting_code) || null;
+  const present = !!live.my_passenger_present_at;
+  const share = shareLinks[trip.serverId];
+  let html = '<div class="live-head"><strong>Suivi du trajet</strong>' +
+    '<span class="live-status">' + esc(TRIP_STATUS_LABELS[st] || st) + '</span></div>' +
+    alertsHTML(trip);
+  if (code) {
+    html += '<div class="meeting-code"><span>Votre code de rendez-vous — montrez-le au conducteur</span>' +
+      '<strong>' + esc(code) + '</strong></div>';
+  }
+  html += '<div class="yaaden-map" id="map-' + esc(panelId) + '"></div>' + estimateHTML(trip);
+  /* Position du conducteur : distance, arrivée estimée, ancienneté. */
+  if (live.location && validCoord(live.location.lat, live.location.lng)) {
+    const c = tripCoords(trip);
+    const est = c.meeting
+      ? estimateRoute({ lat: live.location.lat, lng: live.location.lng }, c.meeting, trip.type)
+      : null;
+    const ageMin = live.location.at
+      ? Math.max(0, Math.round((Date.now() - new Date(live.location.at).getTime()) / 60000))
+      : null;
+    html += '<p class="live-note">' +
+      (est ? 'Conducteur à environ <b>' + esc(fmtKm(est.km)) + '</b> du rendez-vous · ' +
+        'arrivée estimée dans <b>' + esc(fmtMinutes(est.minutes)) + '</b> (estimation). ' : '') +
+      (live.location_stale || (ageMin !== null && ageMin >= 2)
+        ? 'Position d’il y a ' + (ageMin === null ? 'quelques' : ageMin) + ' min — elle peut ne plus être à jour.'
+        : 'Position récente du conducteur.') + '</p>';
+  } else if (st !== 'finished') {
+    html += '<p class="live-note">' + (live.sharing
+      ? 'Le conducteur partage sa position : elle apparaîtra ici dès sa réception.'
+      : 'Le conducteur ne partage pas encore sa position. Il vous préviendra quand il approchera.') + '</p>';
+  }
+  html += '<div class="live-actions">' +
+    '<button type="button" class="btn btn-primary btn-small" data-live-action="presence" data-ride-id="' + esc(trip.serverId) + '"' +
+      (present || st === 'finished' ? ' disabled' : '') + '>' +
+      (present ? 'Présence confirmée ✓' : 'Je suis au rendez-vous') + '</button>' +
+    sosButtonHTML(trip) +
+    '</div>';
+  /* Partage du trajet à un proche (lien temporaire révocable). */
+  if (share && share.url) {
+    html += '<div class="share-box"><p class="live-note">Lien de suivi actif' +
+      (share.expires_at ? ' jusqu’au ' + esc(new Date(share.expires_at).toLocaleString('fr-FR')) : '') +
+      ' — toute personne ayant le lien peut suivre ce trajet.</p>' +
+      '<input type="text" readonly value="' + esc(share.url) + '" data-share-url>' +
+      '<div class="live-actions">' +
+      '<a class="btn btn-wa btn-small" href="https://wa.me/?text=' +
+        encodeURIComponent('Suis mon trajet Yaaden ' + trip.from + ' → ' + trip.to + ' ici : ' + share.url) +
+        '" target="_blank" rel="noopener"><svg class="ic"><use href="#i-wa"/></svg> Envoyer sur WhatsApp</a>' +
+      '<button type="button" class="btn btn-outline btn-small" data-live-action="copy-share" data-ride-id="' + esc(trip.serverId) + '">Copier le lien</button>' +
+      '<button type="button" class="btn btn-danger btn-small" data-live-action="revoke-share" data-ride-id="' + esc(trip.serverId) + '">Révoquer le lien</button>' +
+      '</div></div>';
+  } else {
+    html += '<div class="live-actions"><button type="button" class="btn btn-outline btn-small" ' +
+      'data-live-action="create-share" data-ride-id="' + esc(trip.serverId) + '"' +
+      (st === 'finished' ? ' disabled' : '') + '>' +
+      '<svg class="ic"><use href="#i-send"/></svg> Partager mon trajet à un proche</button></div>';
+  }
+  return html;
+}
+
+/* ----- Partage de position du conducteur (watchPosition, envoi ≥ 15 s) ----- */
+function startSharing(serverId) {
+  if (!('geolocation' in navigator) || !navigator.geolocation.watchPosition) {
+    toast('La géolocalisation n’est pas disponible sur cet appareil.');
+    return;
+  }
+  stopSharing(false);
+  sharingState = { rideId: serverId, watchId: null, lastSent: 0, active: true };
+  toast('Partage de position activé — visible par vos passagers confirmés uniquement.');
+  sharingState.watchId = navigator.geolocation.watchPosition(function (pos) {
+    const now = Date.now();
+    if (now - sharingState.lastSent < 15000) return;
+    sharingState.lastSent = now;
+    postTripAction({ action: 'share_location', ride_id: serverId, driver_id: deviceId(),
+      lat: pos.coords.latitude, lng: pos.coords.longitude,
+      accuracy: pos.coords.accuracy || null })
+      .then(function () {
+        if (!liveData[serverId]) liveData[serverId] = {};
+        liveData[serverId].sharing = true;
+        liveData[serverId].location = { lat: pos.coords.latitude, lng: pos.coords.longitude,
+          accuracy: pos.coords.accuracy || null, at: new Date().toISOString() };
+      })
+      .catch(function () { /* nouvel essai à la prochaine position */ });
+  }, function () {
+    toast('Position refusée ou indisponible. Autorisez la localisation pour Yaaden dans les réglages de votre téléphone, puis réessayez.');
+    stopSharing(true);
+    refreshPanelByRide(serverId);
+  }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 });
+  refreshPanelByRide(serverId);
+}
+function stopSharing(notifyServer) {
+  if (!sharingState.active) return;
+  const serverId = sharingState.rideId;
+  if (sharingState.watchId !== null && navigator.geolocation &&
+      navigator.geolocation.clearWatch) {
+    navigator.geolocation.clearWatch(sharingState.watchId);
+  }
+  sharingState = { rideId: null, watchId: null, lastSent: 0, active: false };
+  if (liveData[serverId]) liveData[serverId].sharing = false;
+  if (notifyServer && serverId) {
+    postTripAction({ action: 'stop_sharing', ride_id: serverId, driver_id: deviceId() })
+      .catch(function () {});
+  }
+}
+
+/* ----- Actions des panneaux ----- */
+async function handleLiveAction(btn) {
+  const action = btn.dataset.liveAction;
+  const serverId = btn.dataset.rideId;
+  const panel = btn.closest('.live-panel');
+  const trip = panel ? (findTrip(panel.dataset.tripId) || panelTrips[panel.id]) : null;
+  try {
+    if (action === 'share-location') { startSharing(serverId); return; }
+    if (action === 'stop-sharing') {
+      stopSharing(true);
+      toast('Partage de position arrêté.');
+      refreshPanelByRide(serverId);
+      return;
+    }
+    if (action === 'copy-share') {
+      const share = shareLinks[serverId];
+      if (share && navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(share.url);
+        toast('Lien de suivi copié.');
+      } else {
+        toast('Copiez le lien affiché ci-dessus.');
+      }
+      return;
+    }
+    btn.disabled = true;
+    if (action === 'en-route' || action === 'arrived') {
+      const status = action === 'en-route' ? 'arriving' : 'arrived';
+      await postTripAction({ ride_id: serverId, driver_id: deviceId(), status: status });
+      if (!liveData[serverId]) liveData[serverId] = {};
+      liveData[serverId].trip_status = status;
+      if (trip) trip.trip_status = status;
+      toast(status === 'arrived' ? 'Vos passagers sont prévenus : vous êtes arrivé.'
+        : 'Vos passagers sont prévenus : vous êtes en route.');
+    } else if (action === 'presence') {
+      await postTripAction({ action: 'confirm_presence', ride_id: serverId, device_id: deviceId() });
+      if (!liveData[serverId]) liveData[serverId] = {};
+      if (panel && panel.dataset.liveKind === 'driver') {
+        liveData[serverId].driver_present_at = new Date().toISOString();
+      } else {
+        liveData[serverId].my_passenger_present_at = new Date().toISOString();
+      }
+      toast('Présence confirmée au point de rendez-vous.');
+    } else if (action === 'start') {
+      const input = panel ? panel.querySelector('[data-driver-code]') : null;
+      const code = input ? input.value.trim() : '';
+      if (!/^\d{4}$/.test(code)) {
+        toast('Saisissez le code à 4 chiffres montré par le passager.');
+        btn.disabled = false;
+        return;
+      }
+      await postTripAction({ action: 'start', ride_id: serverId, driver_id: deviceId(), code: code });
+      if (!liveData[serverId]) liveData[serverId] = {};
+      liveData[serverId].trip_status = 'in_progress';
+      if (trip) trip.trip_status = 'in_progress';
+      toast('Trajet démarré. Bonne route !');
+    } else if (action === 'finish') {
+      await postTripAction({ action: 'finish', ride_id: serverId, driver_id: deviceId() });
+      stopSharing(false);
+      if (!liveData[serverId]) liveData[serverId] = {};
+      liveData[serverId].trip_status = 'finished';
+      liveData[serverId].location = null;
+      if (trip) trip.trip_status = 'finished';
+      toast('Trajet terminé. Merci !');
+    } else if (action === 'create-share') {
+      const data = await postTripAction({ action: 'create_share', ride_id: serverId,
+        device_id: deviceId() });
+      const base = /^https?:$/.test(window.location.protocol)
+        ? window.location.origin + window.location.pathname
+        : 'https://yaaden.vercel.app/';
+      const url = base + '?suivi=' + encodeURIComponent(data.share_token);
+      shareLinks[serverId] = { token: data.share_token, expires_at: data.expires_at || null, url: url };
+      saveJSON(LS_SHARE_LINKS, shareLinks);
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        try { await navigator.clipboard.writeText(url); toast('Lien de suivi créé et copié.'); }
+        catch (e) { toast('Lien de suivi créé — copiez-le ci-dessous.'); }
+      } else {
+        toast('Lien de suivi créé — copiez-le ci-dessous.');
+      }
+    } else if (action === 'revoke-share') {
+      const share = shareLinks[serverId];
+      if (share) {
+        await postTripAction({ action: 'revoke_share', share_token: share.token,
+          device_id: deviceId() });
+        delete shareLinks[serverId];
+        saveJSON(LS_SHARE_LINKS, shareLinks);
+      }
+      toast('Lien de suivi révoqué : il ne fonctionne plus.');
+    }
+    refreshPanelByRide(serverId);
+  } catch (err) {
+    toast(err.message || 'Action impossible pour le moment.');
+    refreshPanelByRide(serverId);
+  }
+}
+
+/* ----- SOS ----- */
+function openSos(tripId) {
+  const trip = findTrip(tripId) ||
+    Object.keys(panelTrips).map(function (k) { return panelTrips[k]; })
+      .find(function (t) { return t.id === tripId; });
+  if (!trip) return;
+  currentSosTripId = tripId;
+  const contact = loadJSON(LS_SOS_CONTACT, null) || {};
+  const supportMsg = 'SOS Yaaden — trajet ' + trip.from + ' → ' + trip.to + ' du ' +
+    shortDate(trip.date) + ' à ' + trip.time + ' avec ' + trip.driver +
+    '. J’ai besoin d’aide.';
+  document.getElementById('sos-body').innerHTML =
+    '<h2 id="sos-title">SOS — ' + esc(trip.from) + ' → ' + esc(trip.to) + '</h2>' +
+    '<p class="sos-honest"><b>Yaaden ne contacte pas les secours à votre place</b> et ne peut pas ' +
+    'intervenir directement. En cas de danger immédiat, appelez vous-même un proche ou les ' +
+    'services d’urgence locaux. Les boutons ci-dessous vous aident à le faire vite.</p>' +
+    '<label class="field"><span class="field-label">Numéro d’un proche à appeler (conservé sur ce téléphone uniquement)</span>' +
+    '<input type="tel" id="sos-contact-phone" placeholder="Ex. : 620 12 34 56" maxlength="20" value="' +
+    esc(contact.phone || '') + '"></label>' +
+    '<div class="live-actions">' +
+    '<button type="button" class="btn btn-outline btn-small" data-sos-action="save-contact">Enregistrer ce numéro</button>' +
+    '<a class="btn btn-primary btn-small" id="sos-call" href="' +
+    (contact.phone ? 'tel:' + esc(String(contact.phone).replace(/[^+0-9]/g, '')) : '#') +
+    '"><svg class="ic"><use href="#i-phone"/></svg> Appeler mon proche</a></div>' +
+    '<div class="live-actions">' +
+    '<button type="button" class="btn btn-wa btn-small" data-sos-action="share-position">' +
+    '<svg class="ic"><use href="#i-pin"/></svg> Partager ma position sur WhatsApp</button>' +
+    '<a class="btn btn-wa btn-small" href="' + waLink(SUPPORT_WA, supportMsg) +
+    '" target="_blank" rel="noopener"><svg class="ic"><use href="#i-wa"/></svg> Support Yaaden (+224 620 68 56 45)</a></div>' +
+    '<div class="live-actions">' +
+    '<button type="button" class="btn btn-danger btn-small" data-sos-action="toggle-report">Signaler un problème</button>' +
+    '<button type="button" class="btn btn-outline btn-small" data-sos-action="close">Fermer</button></div>' +
+    '<div id="sos-report-box" hidden>' +
+    '<label class="field"><span class="field-label">Motif du signalement</span>' +
+    '<input type="text" id="sos-report-reason" maxlength="120" placeholder="Ex. : conduite dangereuse, itinéraire anormal…"></label>' +
+    '<button type="button" class="btn btn-danger btn-small" data-sos-action="send-report">Envoyer le signalement à l’équipe Yaaden</button>' +
+    '</div>';
+  document.getElementById('sos-panel').hidden = false;
+  document.getElementById('sos-backdrop').hidden = false;
+}
+function closeSos() {
+  document.getElementById('sos-panel').hidden = true;
+  document.getElementById('sos-backdrop').hidden = true;
+  currentSosTripId = null;
+}
+async function handleSosAction(btn) {
+  const action = btn.dataset.sosAction;
+  const trip = currentSosTripId ? findTrip(currentSosTripId) : null;
+  if (action === 'close') { closeSos(); return; }
+  if (action === 'save-contact') {
+    const phone = document.getElementById('sos-contact-phone').value.trim();
+    if (!phone) { toast('Indiquez le numéro de votre proche.'); return; }
+    saveJSON(LS_SOS_CONTACT, { phone: phone });
+    document.getElementById('sos-call').href = 'tel:' + phone.replace(/[^+0-9]/g, '');
+    toast('Numéro enregistré sur ce téléphone.');
+    return;
+  }
+  if (action === 'share-position') {
+    if (!('geolocation' in navigator)) {
+      toast('La géolocalisation n’est pas disponible sur cet appareil.');
+      return;
+    }
+    btn.disabled = true;
+    navigator.geolocation.getCurrentPosition(function (pos) {
+      btn.disabled = false;
+      const lat = pos.coords.latitude, lng = pos.coords.longitude;
+      const text = 'Je suis en trajet Yaaden' + (trip ? ' (' + trip.from + ' → ' + trip.to + ')' : '') +
+        ' et j’ai besoin d’aide. Ma position : ' + osmLink(lat, lng) +
+        ' (' + fmtCoord(lat, lng) + ')';
+      window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank');
+    }, function () {
+      btn.disabled = false;
+      toast('Position refusée ou indisponible. Autorisez la localisation pour Yaaden, puis réessayez.');
+    }, { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 });
+    return;
+  }
+  if (action === 'toggle-report') {
+    const box = document.getElementById('sos-report-box');
+    if (box) box.hidden = !box.hidden;
+    return;
+  }
+  if (action === 'send-report') {
+    const reason = document.getElementById('sos-report-reason').value.trim();
+    if (!reason) { toast('Indiquez le motif du signalement.'); return; }
+    try {
+      await ensureDevice();
+      const res = await apiFetch('/reports', { method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reporter_id: deviceId(),
+          ride_id: trip && trip.serverId ? trip.serverId : undefined,
+          target_name: trip ? trip.driver : '', reason: reason, details: 'Signalement SOS' }) });
+      if (res.data && res.data.ok) {
+        toast('Signalement envoyé à l’équipe Yaaden. Merci.');
+        document.getElementById('sos-report-box').hidden = true;
+      } else {
+        toast((res.data && res.data.error) || 'Signalement impossible pour le moment.');
+      }
+    } catch (e) { toast('Signalement impossible hors ligne.'); }
+  }
+}
+
+/* ----- Page de suivi partagé (?suivi=<token>, lecture seule) ----- */
+async function renderSuivi(token) {
+  const box = document.getElementById('suivi-body');
+  if (!box) return;
+  try {
+    const res = await apiFetch('/trip-status?share=' + encodeURIComponent(token));
+    if (res.status !== 200 || !res.data || res.data.ok === false) {
+      box.innerHTML = '<div class="empty"><strong>Lien de suivi invalide ou expiré</strong>' +
+        '<p>Demandez à votre proche de vous envoyer un nouveau lien depuis l’application Yaaden.</p></div>';
+      if (suiviTimer) { clearInterval(suiviTimer); suiviTimer = null; }
+      return;
+    }
+    const d = res.data;
+    const trip = { id: 'suivi', serverId: null, type: d.type || 'ville',
+      from: d.from || '', to: d.to || '', meeting: d.meeting || '',
+      meeting_lat: (d.meeting_lat === undefined ? null : d.meeting_lat),
+      meeting_lng: (d.meeting_lng === undefined ? null : d.meeting_lng),
+      dest_lat: (d.dest_lat === undefined ? null : d.dest_lat),
+      dest_lng: (d.dest_lng === undefined ? null : d.dest_lng),
+      driver: d.driver || 'Conducteur', trip_status: d.trip_status || 'idle' };
+    const fakeLive = { alerts: d.alerts || {}, trip_status: d.trip_status };
+    if (d.location) fakeLive.location = d.location;
+    liveData['suivi'] = fakeLive;
+    trip.serverId = 'suivi';
+    let html = '<h1>Suivi du trajet</h1>' +
+      '<p class="detail-route"><b>' + esc(trip.from) + ' → ' + esc(trip.to) + '</b>' +
+      (trip.meeting ? '<br>Rendez-vous : ' + esc(trip.meeting) : '') + '</p>' +
+      '<div class="arrival-status ' + (trip.trip_status === 'arrived' ? 'arrived'
+        : trip.trip_status === 'arriving' ? 'arriving' : 'idle') + '">' +
+      '<svg class="ic"><use href="#i-car"/></svg><span><b>' +
+      esc(TRIP_STATUS_LABELS[trip.trip_status] || trip.trip_status) + '</b></span></div>' +
+      alertsHTML(trip) +
+      '<div class="yaaden-map" id="map-suivi" style="margin-top:14px"></div>' +
+      estimateHTML(trip);
+    if (d.location && validCoord(d.location.lat, d.location.lng)) {
+      const ageMin = d.location.at
+        ? Math.max(0, Math.round((Date.now() - new Date(d.location.at).getTime()) / 60000)) : null;
+      html += '<p class="live-note">' + (d.location_stale || (ageMin !== null && ageMin >= 2)
+        ? 'Position d’il y a ' + (ageMin === null ? 'quelques' : ageMin) + ' min — elle peut ne plus être à jour.'
+        : 'Position récente du conducteur.') + '</p>';
+    } else if (trip.trip_status !== 'finished') {
+      html += '<p class="live-note">La position du conducteur n’est pas encore partagée.</p>';
+    }
+    html += '<p class="live-note">Page de suivi en lecture seule, partagée par le passager. ' +
+      'Yaaden ne contacte pas les secours à votre place : en cas d’inquiétude, appelez votre proche ' +
+      'ou le support Yaaden au +224 620 68 56 45.</p>';
+    box.innerHTML = html;
+    mountMap('map-suivi', tripMapPoints(trip, fakeLive));
+    if (trip.trip_status === 'finished' && suiviTimer) {
+      clearInterval(suiviTimer);
+      suiviTimer = null;
+    }
+  } catch (e) {
+    if (!box.innerHTML) {
+      box.innerHTML = '<div class="empty"><strong>Suivi momentanément indisponible</strong>' +
+        '<p>Vérifiez votre connexion, la page se met à jour automatiquement.</p></div>';
+    }
+  }
+}
+function startSuivi(token) {
+  document.body.classList.add('suivi-mode');
+  document.querySelectorAll('.screen').forEach(function (s) { s.classList.remove('active'); });
+  document.getElementById('screen-suivi').classList.add('active');
+  renderSuivi(token);
+  suiviTimer = setInterval(function () {
+    if (!document.hidden) renderSuivi(token);
+  }, 15000);
+}
+
 
 /* ---------- Données : démo + serveur + publiés ---------- */
 function allTrips() {
@@ -714,6 +1444,29 @@ function setSearchType(type) {
   renderPopularChips();
   renderSearchResults(upcomingTrips(type), typeTitle(type));
 }
+let pubMeeting = null; /* {lat, lng, label, source: 'lieu'|'gps'} */
+function renderMeetingPicker(selectedName) {
+  const select = document.getElementById('pub-meeting-place');
+  if (!select) return;
+  const places = pubType === 'ville' ? CONAKRY_PLACES : CITIES;
+  const selected = selectedName && places.indexOf(selectedName) !== -1
+    ? selectedName : document.getElementById('pub-from').value;
+  select.innerHTML = places.map(function (c) {
+    return '<option value="' + c + '"' + (c === selected ? ' selected' : '') + '>' + c + '</option>';
+  }).join('') + '<option value="__gps">Ma position actuelle (GPS)</option>';
+  const c = placeCoords(selected);
+  pubMeeting = c ? { lat: c[0], lng: c[1], label: selected, source: 'lieu' } : null;
+  updateMeetingNote();
+}
+function updateMeetingNote() {
+  const note = document.getElementById('pub-meeting-coords');
+  if (!note) return;
+  note.textContent = pubMeeting
+    ? (pubMeeting.source === 'gps'
+      ? 'Point choisi : votre position actuelle (' + fmtCoord(pubMeeting.lat, pubMeeting.lng) + '). Les passagers verront ce point sur la carte.'
+      : 'Point choisi : ' + pubMeeting.label + ' (coordonnées approximatives du lieu). Les passagers le verront sur la carte.')
+    : 'Choisissez un lieu connu ou utilisez votre position.';
+}
 function setPubType(type) {
   pubType = type;
   document.querySelectorAll('[data-pub-type]').forEach(function (b) {
@@ -728,6 +1481,7 @@ function setPubType(type) {
     fillCitySelect(document.getElementById('pub-to'), 'Kindia', CITIES);
     document.getElementById('pub-price').placeholder = '120 000';
   }
+  renderMeetingPicker(document.getElementById('pub-from').value);
 }
 
 /* ---------- Mes trajets ---------- */
@@ -754,6 +1508,10 @@ function renderMyTrips() {
           seats: r.seats, seatsLeftServer: r.seats_left, driver: r.driver,
           driver_key: r.driver_key || '', rating_avg: null, rating_count: 0,
           car: r.car || '', phone: r.phone || '', options: [], meeting: r.meeting || '',
+          meeting_lat: (r.meeting_lat === undefined ? null : r.meeting_lat),
+          meeting_lng: (r.meeting_lng === undefined ? null : r.meeting_lng),
+          dest_lat: (r.dest_lat === undefined ? null : r.dest_lat),
+          dest_lng: (r.dest_lng === undefined ? null : r.dest_lng),
           desc: '', mine: false, verified: false, plate: r.plate || '',
           trip_status: r.trip_status || 'idle', status: r.status || 'active' };
       }
@@ -777,7 +1535,8 @@ function renderMyTrips() {
         trip.from + ' → ' + trip.to + ' du ' + shortDate(trip.date) + ' à ' + trip.time +
         ' (' + b.seats + ' place' + (b.seats > 1 ? 's' : '') + ').';
       return '<div>' + tripCardHTML(trip) +
-        arrivalStatusHTML(trip) + rateHTML +
+        arrivalStatusHTML(trip) +
+        (trip.server ? passengerPanelHTML(trip, b) : '') + rateHTML +
         '<div class="my-trip-actions">' +
           (trip.phone
             ? '<a class="btn btn-wa btn-small" href="' + waLink(trip.phone, msg) + '" target="_blank" rel="noopener"><svg class="ic"><use href="#i-wa"/></svg> WhatsApp</a>'
@@ -797,16 +1556,18 @@ function renderMyTrips() {
       const st = getTripStatus(t.id);
       const notifyMsg = 'Bonjour ! Je suis arrivé au point de rendez-vous pour le trajet Yaaden ' +
         t.from + ' → ' + t.to + ' du ' + shortDate(t.date) + ' à ' + t.time + '.';
-      return '<div>' + tripCardHTML(t) +
-        (st === 'arrived'
+      const driverPanel = (t.server && reserved > 0) ? driverPanelHTML(t) : '';
+      return '<div>' + tripCardHTML(t) + driverPanel +
+        (driverPanel ? '' : st === 'arrived'
           ? '<div class="arrival-status arrived"><svg class="ic"><use href="#i-pin"/></svg><span><b>Vous avez signalé : je suis arrivé.</b> Vos passagers le voient.</span> <button type="button" class="link-btn" data-arrival-clear="' + esc(t.id) + '">Annuler</button></div>'
           : st === 'arriving'
           ? '<div class="arrival-status arriving"><svg class="ic"><use href="#i-car"/></svg><span><b>Vous avez signalé : j’arrive.</b> Vos passagers le voient.</span> <button type="button" class="link-btn" data-arrival-clear="' + esc(t.id) + '">Annuler</button></div>'
           : '') +
         '<div class="my-trip-actions">' +
           '<span class="booking-badge" style="align-self:center">' + reserved + ' place' + (reserved > 1 ? 's' : '') + ' réservée' + (reserved > 1 ? 's' : '') + '</span>' +
+          (driverPanel ? '' :
           '<button type="button" class="btn btn-outline btn-small" data-arrival="arriving" data-arrival-trip="' + esc(t.id) + '">J’arrive</button>' +
-          '<button type="button" class="btn btn-primary btn-small" data-arrival="arrived" data-arrival-trip="' + esc(t.id) + '">Je suis arrivé</button>' +
+          '<button type="button" class="btn btn-primary btn-small" data-arrival="arrived" data-arrival-trip="' + esc(t.id) + '">Je suis arrivé</button>') +
         '</div>' +
         '<div class="my-trip-actions">' +
           '<a class="btn btn-wa btn-small" href="https://wa.me/?text=' + encodeURIComponent(notifyMsg) + '" target="_blank" rel="noopener"><svg class="ic"><use href="#i-wa"/></svg> Prévenir les passagers</a>' +
@@ -814,6 +1575,13 @@ function renderMyTrips() {
         '</div></div>';
     }).join('');
   }
+  attachLivePanels(box);
+  box.querySelectorAll('.live-panel').forEach(function (el) {
+    if (el.dataset.liveKind.indexOf('passenger') === 0) {
+      const t = panelTrips[el.id];
+      if (t) mountMap('map-' + el.id, tripMapPoints(t, liveData[t.serverId]));
+    }
+  });
 }
 
 /* ---------- Fiche détail + réservation ---------- */
@@ -855,7 +1623,8 @@ function renderDetail() {
       '<div class="detail-cell"><div class="lbl">Paiement</div><div class="val" style="font-size:.92rem">Espèces ou Orange Money</div></div>' +
       '<div class="detail-cell wide"><div class="lbl">Plaque d\u2019immatriculation</div><div class="val plate-val">' + esc(v.plate || 'Non précisée') + '</div></div>' +
     '</div>' +
-    '<div class="trip-meta" style="margin:0 0 16px">' + optionPills(trip) + '</div>';
+    '<div class="trip-meta" style="margin:0 0 16px">' + optionPills(trip) + '</div>' +
+    '<div class="yaaden-map" id="detail-map"></div>' + estimateHTML(trip);
   if (trip.desc) html += '<p class="detail-desc">' + esc(trip.desc) + '</p>';
   if (trip.rating_count) {
     html += '<div class="detail-rating"><svg class="ic"><use href="#i-star"/></svg><b>' +
@@ -883,6 +1652,7 @@ function renderDetail() {
     html += '<div class="booked-ok"><svg class="ic"><use href="#i-check"/></svg>Vous avez réservé ' + booked.seats +
       ' place' + (booked.seats > 1 ? 's' : '') + ' sur ce trajet.</div>' +
       arrivalStatusHTML(trip) +
+      (trip.server ? passengerPanelHTML(trip, booked, 'detail') : '') +
       '<div class="sheet-actions"><button type="button" class="btn btn-danger" id="detail-cancel-booking">Annuler ma réservation</button></div>';
   } else if (left === 0) {
     html += '<div class="booked-ok" style="background:#FFF1F1;color:var(--danger)">Ce trajet est complet.</div>';
@@ -898,6 +1668,13 @@ function renderDetail() {
       '<p class="form-note" style="margin:0"><svg class="ic"><use href="#i-money"/></svg> Aucun paiement en ligne pour le moment : payez en espèces ou via Orange Money, directement au conducteur.</p></div>';
   }
   document.getElementById('detail-body').innerHTML = html;
+  mountMap('detail-map', tripMapPoints(trip, liveData[trip.serverId]));
+  const detailBody = document.getElementById('detail-body');
+  attachLivePanels(detailBody);
+  detailBody.querySelectorAll('.live-panel').forEach(function (el) {
+    const t = panelTrips[el.id];
+    if (t) mountMap('map-' + el.id, tripMapPoints(t, liveData[t.serverId]));
+  });
   if (trip.rating_count && trip.driver_key) {
     apiFetch('/ratings?driver_key=' + encodeURIComponent(trip.driver_key))
       .then(function (res) {
@@ -911,6 +1688,7 @@ function renderDetail() {
   }
 }
 function closeDetail() {
+  stopLivePolling('live-passenger-detail-');
   document.getElementById('detail-sheet').hidden = true;
   document.getElementById('sheet-backdrop').hidden = true;
   document.body.style.overflow = '';
@@ -938,8 +1716,16 @@ async function confirmBooking() {
         toast(res.data && res.data.error ? res.data.error : 'Réservation impossible pour le moment.');
         return;
       }
+      const code = res.data.meeting_code ||
+        (res.data.booking && res.data.booking.meeting_code) || null;
+      if (code) {
+        const codes = loadJSON(LS_MEETING_CODES, {});
+        codes[trip.serverId] = code;
+        saveJSON(LS_MEETING_CODES, codes);
+      }
       closeDetail();
-      toast('Réservation confirmée : ' + detailSeats + ' place' + (detailSeats > 1 ? 's' : '') + ' — ' + trip.from + ' → ' + trip.to + ' !');
+      toast('Réservation confirmée : ' + detailSeats + ' place' + (detailSeats > 1 ? 's' : '') + ' — ' + trip.from + ' → ' + trip.to + ' !' +
+        (code ? ' Votre code de rendez-vous : ' + code + ' (visible dans Mes trajets).' : ''));
       await refreshServer();
       return;
     } catch (e) {
@@ -1032,7 +1818,7 @@ const YAA_KB = [
   { keys:['contacter','joindre','parler au conducteur','numero','telephone conducteur','whatsapp conducteur'], answer:'Pour joindre un conducteur : réservez d\u2019abord votre place, puis le bouton WhatsApp apparaît sur la fiche du trajet et dans « Mes trajets ». Le numéro du conducteur n\u2019est partagé qu\u2019avec ses passagers réservés.' },
   { keys:['securite','sur','confiance','dangereux','risque','arnaque'], answer:'Regardez le badge « Vérifié », la note du conducteur et sa plaque, et échangez sur WhatsApp avant le départ. Sur la fiche d’un trajet, vous pouvez aussi signaler un problème à l’équipe Yaaden ou bloquer un conducteur : ses trajets ne s’afficheront plus. En cas de problème, écrivez à l’équipe sur WhatsApp avec le bouton vert ci-dessous.' },
   { keys:['verifi','verifier','identite','piece','permis','badge'], answer:'Pour devenir conducteur vérifié : allez dans « Profil », section « Vérification conducteur », puis envoyez la photo de votre pièce d\u2019identité et un selfie. L\u2019équipe Yaaden contrôle vos documents sous 24 h. Une fois vérifié, vous pouvez publier des trajets : ils affichent le badge « Vérifié », visible par tous. Côté passager, vous pouvez aussi filtrer la recherche sur « Conducteurs vérifiés ».' },
-  { keys:['arrive','arrivee','ou est','pres de moi','a cote','geolocalisation','position','pret'], answer:'Touchez « Voitures près de moi » sur l\u2019accueil : Yaaden utilise votre position pour montrer les départs proches de vous. Et quand vous avez réservé, le conducteur signale « J\u2019arrive » puis « Je suis arrivé » : vous le voyez dans « Mes trajets ». Vous pouvez aussi lui écrire sur WhatsApp pour savoir où il en est.' },
+    { keys:['arrive','arrivee','ou est','pres de moi','a cote','geolocalisation','position','pret','code','suivi','sos','securite trajet'], answer:'Touchez « Voitures près de moi » sur l\u2019accueil pour les départs proches. Quand vous avez réservé, « Mes trajets » affiche votre code de rendez-vous à 4 chiffres (à montrer au conducteur), la carte et — si le conducteur active le partage — sa position en direct. Vous pouvez aussi partager votre trajet à un proche avec un lien temporaire révocable, et le bouton SOS pendant le trajet vous aide à appeler un proche ou le support Yaaden. Yaaden ne contacte pas les secours à votre place.' },
   { keys:['profil','compte','inscrire','inscription','creer un compte','donnees'], answer:'Remplissez votre profil dans l’onglet « Profil » (nom, téléphone WhatsApp, véhicule). Vous pouvez aussi vérifier votre numéro par SMS dans la section « Mon compte » : vos réservations vous suivent alors sur un autre téléphone. Ce n’est pas obligatoire pour réserver.' },
   { keys:['gratuit','commission','frais'], answer:'Yaaden est gratuit pour le moment : aucune commission sur vos trajets, le paiement va directement au conducteur.' },
   { keys:['bagage','valise','sac'], answer:'Regardez les options sur la carte du trajet : si « Bagages acceptés » est affiché, le conducteur a de la place pour vos bagages.' },
@@ -1123,6 +1909,14 @@ function scheduleGreeting() {
 
 /* ---------- Navigation ---------- */
 function showScreen(name) {
+  if (name !== 'trips') {
+    stopLivePolling('live-driver-');
+    stopLivePolling('live-passenger-');
+    if (sharingState.active) {
+      stopSharing(true);
+      toast('Partage de position arrêté (vous avez quitté l’écran Mes trajets).');
+    }
+  }
   document.querySelectorAll('.screen').forEach(function (s) { s.classList.remove('active'); });
   document.querySelectorAll('.nav-btn').forEach(function (b) { b.classList.toggle('active', b.dataset.screen === name); });
   document.getElementById('screen-' + name).classList.add('active');
@@ -1304,6 +2098,7 @@ function init() {
   fillCitySelect(document.getElementById('to'), 'Kaloum', CONAKRY_PLACES);
   fillCitySelect(document.getElementById('pub-from'), 'Kipé', CONAKRY_PLACES);
   fillCitySelect(document.getElementById('pub-to'), 'Kaloum', CONAKRY_PLACES);
+  renderMeetingPicker('Kipé');
   document.getElementById('date').value = dateFromOffset(1);
   document.getElementById('date').min = dateFromOffset(0);
   document.getElementById('pub-date').value = dateFromOffset(1);
@@ -1369,6 +2164,12 @@ function init() {
 
   /* Clic sur une carte trajet (délégation) */
   document.addEventListener('click', function (e) {
+    const liveBtn = e.target.closest('[data-live-action]');
+    if (liveBtn) { handleLiveAction(liveBtn); return; }
+    const sosOpen = e.target.closest('[data-sos-open]');
+    if (sosOpen) { openSos(sosOpen.dataset.sosOpen); return; }
+    const sosBtn = e.target.closest('[data-sos-action]');
+    if (sosBtn) { handleSosAction(sosBtn); return; }
     const arrival = e.target.closest('[data-arrival]');
     if (arrival) {
       setTripStatus(arrival.dataset.arrivalTrip, arrival.dataset.arrival);
@@ -1451,6 +2252,36 @@ function init() {
     });
   });
 
+  /* Point de rendez-vous : lieu connu ou position GPS (action explicite) */
+  document.getElementById('pub-meeting-place').addEventListener('change', function (e) {
+    if (e.target.value === '__gps') return; /* le bouton GPS ci-dessous s'en charge */
+    const c = placeCoords(e.target.value);
+    pubMeeting = c ? { lat: c[0], lng: c[1], label: e.target.value, source: 'lieu' } : null;
+    updateMeetingNote();
+  });
+  document.getElementById('pub-from').addEventListener('change', function (e) {
+    if (!pubMeeting || pubMeeting.source !== 'gps') renderMeetingPicker(e.target.value);
+  });
+  document.getElementById('pub-use-position').addEventListener('click', function () {
+    if (!('geolocation' in navigator)) {
+      toast('La géolocalisation n’est pas disponible sur cet appareil.');
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(function (pos) {
+      pubMeeting = { lat: pos.coords.latitude, lng: pos.coords.longitude,
+        label: 'Ma position', source: 'gps' };
+      document.getElementById('pub-meeting-place').value = '__gps';
+      updateMeetingNote();
+      toast('Point de rendez-vous : votre position actuelle.');
+    }, function () {
+      toast('Position refusée ou indisponible. Autorisez la localisation pour Yaaden, ou choisissez un lieu connu dans la liste.');
+    }, { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 });
+  });
+
+  /* SOS : fermeture */
+  document.getElementById('sos-close').addEventListener('click', closeSos);
+  document.getElementById('sos-backdrop').addEventListener('click', closeSos);
+
   /* Publication */
   document.querySelectorAll('.step-btn[data-pub-step]').forEach(function (b) {
     b.addEventListener('click', function () {
@@ -1465,6 +2296,7 @@ function init() {
     document.getElementById('pub-time').value = '08:00';
     pubSeats = 3;
     document.getElementById('pub-seats-val').textContent = '3';
+    renderMeetingPicker(document.getElementById('pub-from').value);
     refreshResults();
     renderMyTrips();
     currentTab = 'published';
@@ -1516,6 +2348,8 @@ function init() {
       phone: profile.phone,
       options: ['clim','bagages','musique'].filter(function (o) { return document.getElementById('opt-' + o).checked; }),
       meeting: document.getElementById('pub-meeting').value.trim(),
+      meeting_lat: pubMeeting ? pubMeeting.lat : null,
+      meeting_lng: pubMeeting ? pubMeeting.lng : null,
       desc: document.getElementById('pub-desc').value.trim()
     };
     try {
@@ -1524,7 +2358,8 @@ function init() {
         body: JSON.stringify({ driver_id: deviceId(), driver: trip.driver, phone: trip.phone,
           type: trip.type, from: trip.from, to: trip.to, date: trip.date, time: trip.time,
           price: trip.price, seats: trip.seats, options: trip.options,
-          meeting: trip.meeting, desc: trip.desc, car: trip.car }) });
+          meeting: trip.meeting, meeting_lat: trip.meeting_lat,
+          meeting_lng: trip.meeting_lng, desc: trip.desc, car: trip.car }) });
       if (res.data && res.data.ok && res.data.ride) {
         trip.serverId = res.data.ride.id;
         myTrips.push(trip);
@@ -1634,7 +2469,7 @@ function init() {
   /* Feuille détail */
   document.getElementById('detail-close').addEventListener('click', closeDetail);
   document.getElementById('sheet-backdrop').addEventListener('click', closeDetail);
-  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { closeDetail(); closeChat(); } });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { closeDetail(); closeChat(); closeSos(); } });
   document.getElementById('detail-body').addEventListener('click', function (e) {
     const step = e.target.closest('[data-detail-step]');
     if (step) {
@@ -1726,7 +2561,12 @@ function init() {
     input.value = '';
     input.focus();
   });
-  scheduleGreeting();
+  const suiviToken = new URLSearchParams(window.location.search).get('suivi');
+  if (suiviToken) {
+    startSuivi(suiviToken);
+  } else {
+    scheduleGreeting();
+  }
 
   /* Service worker (hors-ligne) */
   if ('serviceWorker' in navigator) {

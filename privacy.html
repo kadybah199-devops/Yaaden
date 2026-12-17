@@ -18,7 +18,7 @@
 <body>
 <main>
   <h1>Confidentialité — Yaaden</h1>
-  <p class="maj">Dernière mise à jour : 5 décembre 2026. Yaaden est un service de Digifind.</p>
+  <p class="maj">Dernière mise à jour : 16 décembre 2026. Yaaden est un service de Digifind.</p>
 
   <h2>Données utilisées</h2>
   <ul>
@@ -27,11 +27,22 @@
     <li><strong>Vérification des conducteurs :</strong> la demande (nom, téléphone, plaque, et si vous les renseignez : numéro et expiration du permis, véhicule, expirations carte grise et assurance) est enregistrée par Yaaden ; le numéro de permis et les documents ne sont visibles que par l’équipe Yaaden, jamais par les passagers. La pièce d’identité et le selfie sont envoyés par WhatsApp à l’équipe de vérification et ne sont pas stockés dans l’application.</li>
     <li><strong>Compte (facultatif) :</strong> si vous vérifiez votre numéro par code SMS, Yaaden conserve votre numéro vérifié et les appareils liés à votre compte. Le code SMS lui-même n’est conservé que sous forme d’empreinte, 10 minutes maximum.</li>
     <li><strong>Signalements, blocages et avis :</strong> un signalement est lu uniquement par l’équipe Yaaden. Un avis publié après un trajet affiche votre prénom, votre note et votre commentaire — jamais votre téléphone.</li>
-    <li><strong>Position :</strong> le bouton « Voitures près de moi » utilise la position de votre appareil uniquement pour trier les trajets sur votre téléphone. Votre position n’est jamais envoyée à nos serveurs.</li>
+    <li><strong>Position :</strong> voir la section « Géolocalisation et suivi de trajet » ci-dessous. En résumé : rien n’est partagé sans votre action explicite.</li>
+  </ul>
+
+  <h2>Géolocalisation et suivi de trajet</h2>
+  <ul>
+    <li><strong>« Voitures près de moi » et point de rendez-vous :</strong> votre position est utilisée uniquement lorsque vous touchez le bouton prévu (« Voitures près de moi » pour trier les trajets sur votre téléphone, « Utiliser ma position » pour placer le point de rendez-vous d’un trajet que vous publiez). Dans le premier cas, elle n’est pas envoyée à nos serveurs ; dans le second, seul le point de rendez-vous choisi est enregistré avec le trajet et montré aux passagers sur la carte.</li>
+    <li><strong>Partage de position du conducteur :</strong> pendant un trajet, le conducteur peut activer « Partager ma position ». C’est uniquement sur son activation explicite : sa position est alors envoyée à nos serveurs et visible <strong>des seuls passagers confirmés de ce trajet</strong> (jamais publiquement). Il peut arrêter le partage à tout moment ; le partage s’arrête aussi à la fin du trajet. <strong>La position est supprimée à la fin du trajet et aucun historique de positions n’est conservé</strong> : seule la dernière position connue est gardée pendant le trajet.</li>
+    <li><strong>Code de rendez-vous :</strong> chaque réservation reçoit un code à 4 chiffres, montré au passager, qui le présente au conducteur avant le départ pour confirmer qu’il monte dans la bonne voiture.</li>
+    <li><strong>Lien de suivi à un proche :</strong> le passager peut créer un lien temporaire permettant à un proche de suivre le trajet (itinéraire, statut, position du conducteur si elle est partagée). Toute personne possédant le lien peut le consulter : ne l’envoyez qu’à des personnes de confiance. Le lien expire automatiquement et le passager peut le <strong>révoquer à tout moment</strong> dans l’application, ce qui le rend immédiatement inutilisable.</li>
+    <li><strong>Alertes de trajet :</strong> pendant un trajet en cours, Yaaden peut afficher un message si le trajet semble arrêté longtemps ou s’écarter de l’itinéraire habituel. Ces alertes sont calculées à partir de la position partagée, ne sont conservées qu’avec elle, et ne déclenchent aucune intervention externe : Yaaden ne contacte pas les secours à votre place.</li>
+    <li><strong>SOS :</strong> le bouton SOS vous aide à appeler un proche (numéro conservé uniquement sur votre téléphone), à partager votre position via WhatsApp (uniquement quand vous touchez le bouton) et à contacter le support Yaaden.</li>
+    <li><strong>Cartes :</strong> les cartes utilisent les tuiles d’<a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> (données cartographiques © les contributeurs OpenStreetMap). Lorsque la carte s’affiche, votre navigateur demande les images de carte aux serveurs d’OpenStreetMap, qui voient donc votre adresse IP et la zone affichée ; aucun identifiant Yaaden ne leur est transmis. La carte ne se charge que lorsqu’elle s’affiche à l’écran.</li>
   </ul>
 
   <h2>Pourquoi</h2>
-  <p>Ces données servent uniquement à faire fonctionner le covoiturage : afficher les trajets, réserver des places, signaler l’arrivée du conducteur et vérifier l’identité des conducteurs avant publication. Nous ne vendons pas vos données et nous n’affichons pas de publicité ciblée.</p>
+  <p>Ces données servent uniquement à faire fonctionner le covoiturage : afficher les trajets, réserver des places, signaler l’arrivée du conducteur, suivre un trajet en cours en sécurité et vérifier l’identité des conducteurs avant publication. Nous ne vendons pas vos données et nous n’affichons pas de publicité ciblée.</p>
 
   <h2>Ce que les autres voient</h2>
   <p>Le nom et la plaque du conducteur sont visibles par les passagers qui consultent son trajet. Son numéro de téléphone n’est partagé qu’avec les passagers ayant une réservation confirmée sur ce trajet. Le conducteur voit le nom et le téléphone des passagers qui réservent ses places. Chaque appareil possède un jeton secret qui protège ses trajets et réservations contre l’usurpation.</p>

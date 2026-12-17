@@ -242,6 +242,14 @@
           <input type="text" id="pub-meeting" placeholder="Ex. : Rond-point de Bambéto, Conakry" maxlength="80">
         </label>
         <label class="field">
+          <span class="field-label"><svg class="ic"><use href="#i-pin"/></svg> Point sur la carte (pour vos passagers)</span>
+          <select id="pub-meeting-place"></select>
+        </label>
+        <div class="geo-row" style="margin:-4px 0 14px">
+          <button type="button" class="geo-btn" id="pub-use-position"><svg class="ic"><use href="#i-pin"/></svg> Utiliser ma position</button>
+        </div>
+        <p class="form-note" id="pub-meeting-coords"></p>
+        <label class="field">
           <span class="field-label">Description (facultatif)</span>
           <textarea id="pub-desc" rows="3" maxlength="280" placeholder="Ex. : Départ ponctuel, pause à Kindia, conduite tranquille…"></textarea>
         </label>
@@ -382,7 +390,17 @@
       </div>
       <footer class="app-footer">
         <img src="assets/digifind-logo.svg" alt="Digifind — Transformation digitale &amp; IA" class="footer-logo">
-        <p>Yaaden — version 7.6<br>Un service de <strong>Digifind</strong> · <a href="privacy.html">Confidentialité</a></p>
+        <p>Yaaden — version 7.7<br>Un service de <strong>Digifind</strong> · <a href="privacy.html">Confidentialité</a></p>
+      </footer>
+    </section>
+    <!-- ================= ÉCRAN : SUIVI PARTAGÉ (?suivi=) ================= -->
+    <section class="screen" id="screen-suivi">
+      <div class="page-head" id="suivi-body">
+        <h1>Suivi du trajet</h1>
+        <p>Chargement du suivi…</p>
+      </div>
+      <footer class="app-footer">
+        <p>Yaaden · Un service de <strong>Digifind</strong> · <a href="privacy.html">Confidentialité</a></p>
       </footer>
     </section>
   </main>
@@ -436,6 +454,14 @@
     <a class="chat-wa" id="chat-wa" href="https://wa.me/224620685645?text=Bonjour%2C%20j%27ai%20besoin%20d%27aide%20sur%20Yaaden." target="_blank" rel="noopener">
       <svg class="ic"><use href="#i-wa"/></svg> Parler à une personne sur WhatsApp
     </a>
+  </div>
+
+  <!-- ====== SOS ====== -->
+  <div class="sheet-backdrop" id="sos-backdrop" hidden></div>
+  <div class="sheet sos-sheet" id="sos-panel" role="dialog" aria-modal="true" aria-labelledby="sos-title" hidden>
+    <div class="sheet-handle"></div>
+    <button class="sheet-close" id="sos-close" type="button" aria-label="Fermer"><svg class="ic"><use href="#i-x"/></svg></button>
+    <div class="sheet-body" id="sos-body"></div>
   </div>
 
   <!-- ====== Toast ====== -->

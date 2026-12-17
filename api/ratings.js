@@ -1,7 +1,8 @@
 // Yaaden — notes et avis après trajet (Lot 2).
 // POST /api/ratings {booking_id, passenger_id, stars 1-5, comment?} :
 //   jeton secret d'appareil exigé, réservation confirmée du passager,
-//   trajet terminé (date passée ou signal « arrivé »), un seul avis par
+//   trajet terminé (date passée, signal « arrivé », ou trajet
+//   terminé via le Lot 3 : trip_status finished / completed_at), un seul avis par
 //   réservation (409 si doublon).
 // GET /api/ratings?driver_key=<clé> ou ?ride_id=<id> : avis publics du
 //   conducteur (prénom, étoiles, commentaire, date — jamais de téléphone
@@ -97,7 +98,9 @@ export default async function handler(req, res) {
     const finished = ride.date < todayISO() ||
       ride.trip_status === 'arrived' ||
       ride.trip_status === 'completed' ||
-      ride.trip_status === 'finished';
+      /* Lot 3 : fin de trajet explicite (action finish). */
+      ride.trip_status === 'finished' ||
+      !!booking.completed_at;
     if (!finished) {
       return send(res, 400, {
         ok: false,

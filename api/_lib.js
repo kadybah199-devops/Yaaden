@@ -432,3 +432,161 @@ export async function verificationForDevice(deviceId, t) {
   const all = await listJson('verifications/', t);
   return all.find((v) => v.account_id && v.account_id === accountId) || null;
 }
+
+/* ---------- Lot 3 : géolocalisation / sécurité des trajets ---------- */
+
+/* Coordonnées des villes et quartiers connus (reprises de PLACE_COORDS
+   dans app.js — garder les deux tables alignées). */
+export const PLACE_COORDS = {
+  'Conakry': [9.51, -13.71], 'Kindia': [10.06, -12.85], 'Mamou': [10.38, -12.09],
+  'Labé': [11.32, -12.28], 'Kankan': [10.38, -9.31], 'Nzérékoré': [7.75, -8.82],
+  'Boké': [10.94, -14.30], 'Faranah': [10.04, -13.57], 'Siguiri': [9.51, -9.17],
+  'Coyah': [9.71, -13.38], 'Dubréka': [9.79, -13.52],
+  'Kaloum': [9.51, -13.71], 'Dixinn': [9.54, -13.68], 'Ratoma': [9.62, -13.62],
+  'Matam': [9.55, -13.67], 'Matoto': [9.57, -13.64], 'Kipé': [9.59, -13.65],
+  'Taouyah': [9.56, -13.66], 'Lambanyi': [9.62, -13.60], 'Cosa': [9.60, -13.63],
+  'Hamdallaye': [9.59, -13.66], 'Bambéto': [9.60, -13.61], 'Kaporo': [9.61, -13.60],
+  'Enco 5': [9.60, -13.60], 'Sangoyah': [9.58, -13.61], 'Nongo': [9.63, -13.60],
+  'Sonfonia': [9.63, -13.58], 'Kagbélen': [9.65, -13.57], 'Madina': [9.56, -13.67],
+  'Bonfi': [9.53, -13.68], 'Coléah': [9.53, -13.69],
+};
+
+export function placeCoords(name) {
+  const c = PLACE_COORDS[name];
+  return c ? { lat: c[0], lng: c[1] } : null;
+}
+
+/* Nombre fini strict (refuse booléens, chaînes vides, null). */
+export function finiteNumber(value) {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value === 'string' && value.trim() !== '') {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
+}
+
+/* Boîte Guinée : lat 7..13, lng -15.5..-7.5.
+   Version élargie (position GPS du conducteur, frontières proches) :
+   lat 6..14, lng -16.5..-6.5. */
+export function validGuineaCoords(lat, lng, expanded) {
+  const la = finiteNumber(lat);
+  const ln = finiteNumber(lng);
+  if (la === null || ln === null) return null;
+  const box = expanded
+    ? { latMin: 6, latMax: 14, lngMin: -16.5, lngMax: -6.5 }
+    : { latMin: 7, latMax: 13, lngMin: -15.5, lngMax: -7.5 };
+  if (la < box.latMin || la > box.latMax || ln < box.lngMin || ln > box.lngMax) return null;
+  return { lat: la, lng: ln };
+}
+
+/* Coordonnées de rendez-vous d'un trajet : celles stockées, sinon
+   celles du lieu de départ connu, sinon null/null. */
+export function meetingCoords(ride) {
+  if (!ride) return { lat: null, lng: null };
+  const stored = validGuineaCoords(ride.meeting_lat, ride.meeting_lng, true);
+  if (stored) return stored;
+  const from = placeCoords(ride.from);
+  return from || { lat: null, lng: null };
+}
+
+/* Coordonnées de destination : stockées, sinon table des lieux connus. */
+export function destCoords(ride) {
+  if (!ride) return { lat: null, lng: null };
+  const stored = validGuineaCoords(ride.dest_lat, ride.dest_lng, true);
+  if (stored) return stored;
+  const to = placeCoords(ride.to);
+  return to || { lat: null, lng: null };
+}
+
+/* Code de rendez-vous passager : 4 chiffres, généré par le serveur,
+   montré uniquement au passager propriétaire de la réservation. */
+export function newMeetingCode() {
+  return String(randomInt(0, 10000)).padStart(4, '0');
+}
+
+/* Distance haversine en km entre deux points {lat,lng}. */
+export function haversineKm(a, b) {
+  if (!a || !b) return null;
+  const R = 6371;
+  const dLat = (b.lat - a.lat) * Math.PI / 180;
+  const dLng = (b.lng - a.lng) * Math.PI / 180;
+  const s = Math.sin(dLat / 2) ** 2 +
+    Math.cos(a.lat * Math.PI / 180) * Math.cos(b.lat * Math.PI / 180) *
+    Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(s)));
+}
+
+/* Distance (km) d'un point au segment a→b, projection locale simple
+   (équirectangulaire autour du point — suffisant à l'échelle guinéenne). */
+export function pointToSegmentKm(p, a, b) {
+  if (!p || !a || !b) return null;
+  const kx = 111.32 * Math.cos(p.lat * Math.PI / 180);
+  const ky = 110.57;
+  const px = 0, py = 0;
+  const ax = (a.lng - p.lng) * kx, ay = (a.lat - p.lat) * ky;
+  const bx = (b.lng - p.lng) * kx, by = (b.lat - p.lat) * ky;
+  const dx = bx - ax, dy = by - ay;
+  const len2 = dx * dx + dy * dy;
+  let t = len2 === 0 ? 0 : ((px - ax) * dx + (py - ay) * dy) / len2;
+  t = Math.max(0, Math.min(1, t));
+  const cx = ax + t * dx, cy = ay + t * dy;
+  return Math.hypot(px - cx, py - cy);
+}
+
+/* Position conducteur encore fraîche (< 10 min) ou null. */
+export const LOCATION_FRESH_MS = 10 * 60 * 1000;
+export function freshLocation(ride, nowMs) {
+  if (!ride || !ride.location_sharing || !ride.driver_location) return null;
+  const loc = ride.driver_location;
+  const coords = validGuineaCoords(loc.lat, loc.lng, true);
+  if (!coords) return null;
+  const at = Date.parse(loc.at || '');
+  if (!Number.isFinite(at) || (nowMs || Date.now()) - at > LOCATION_FRESH_MS) return null;
+  const accuracy = finiteNumber(loc.accuracy);
+  return { lat: coords.lat, lng: coords.lng,
+    accuracy: accuracy === null ? null : accuracy, at: loc.at };
+}
+
+/* Alertes simples pendant le trajet (in_progress uniquement) :
+   - stopped_long : position actuelle à < 50 m de l'ancre prev_location
+     posée il y a plus de 10 minutes (arrêt prolongé) ;
+   - deviation : distance au segment rendez-vous→destination supérieure
+     à max(2 km, 25 % de la longueur du segment). */
+export function tripAlerts(ride, nowMs) {
+  const alerts = { stopped_long: false, deviation: false };
+  if (!ride || ride.trip_status !== 'in_progress' || !ride.driver_location) return alerts;
+  const cur = validGuineaCoords(ride.driver_location.lat, ride.driver_location.lng, true);
+  if (!cur) return alerts;
+  const prev = ride.prev_location;
+  if (prev) {
+    const prevCoords = validGuineaCoords(prev.lat, prev.lng, true);
+    const prevAt = Date.parse(prev.at || '');
+    const curAt = Date.parse(ride.driver_location.at || '');
+    if (prevCoords && Number.isFinite(prevAt) && Number.isFinite(curAt) &&
+        curAt - prevAt > LOCATION_FRESH_MS) {
+      const d = haversineKm(prevCoords, cur);
+      if (d !== null && d < 0.05) alerts.stopped_long = true;
+    }
+  }
+  const meeting = meetingCoords(ride);
+  const dest = destCoords(ride);
+  if (meeting.lat !== null && dest.lat !== null) {
+    const segLen = haversineKm(meeting, dest);
+    const dist = pointToSegmentKm(cur, meeting, dest);
+    if (segLen !== null && dist !== null &&
+        dist > Math.max(2, 0.25 * segLen)) {
+      alerts.deviation = true;
+    }
+  }
+  return alerts;
+}
+
+/* Supprime toute position partagée d'un trajet (fin, annulation, arrêt). */
+export function clearRideLocation(ride) {
+  if (!ride) return ride;
+  ride.location_sharing = false;
+  delete ride.driver_location;
+  delete ride.prev_location;
+  return ride;
+}

@@ -12,7 +12,9 @@ import { send, handleOptions, requireToken, adminOk, clean, newId, readBody,
   getJson, putJson, delBlob, listJson, todayISO,
   deviceHeaders, deviceSecretOk, requireDevice, rateLimited, clientIp,
   logAdmin, driverKey, documentExpiryInfo, ratingsByDriver,
-  blockedDriverKeys, accountIdForDevice, verificationForDevice } from './_lib.js';
+  blockedDriverKeys, accountIdForDevice, verificationForDevice,
+  placeCoords, validGuineaCoords, meetingCoords, destCoords,
+  clearRideLocation } from './_lib.js';
 import { vehicleSummary } from './verifications.js';
 
 const SCOPES = ['ville', 'inter'];
@@ -46,6 +48,12 @@ function publicRide(r, verifiedMap, opts) {
     seats_left: r.seats_left,
     options: r.options || [],
     meeting: r.meeting || '',
+    /* Lot 3 : point de rendez-vous + destination (coordonnées publiques,
+       jamais la position du conducteur). */
+    meeting_lat: meetingCoords(r).lat,
+    meeting_lng: meetingCoords(r).lng,
+    dest_lat: destCoords(r).lat,
+    dest_lng: destCoords(r).lng,
     desc: r.desc || '',
     car: r.car || '',
     status: r.status,
@@ -164,6 +172,18 @@ export default async function handler(req, res) {
     const price = Number(b.price);
     const options = Array.isArray(b.options)
       ? b.options.filter((o) => ['clim', 'bagages', 'musique'].includes(o)) : [];
+    /* Lot 3 : point de rendez-vous optionnel, validé dans la boîte Guinée.
+       Les deux coordonnées ensemble, ou aucune (défaut : lieu de départ). */
+    const hasMeetingLat = b.meeting_lat !== undefined && b.meeting_lat !== null && b.meeting_lat !== '';
+    const hasMeetingLng = b.meeting_lng !== undefined && b.meeting_lng !== null && b.meeting_lng !== '';
+    let meetingPoint = null;
+    if (hasMeetingLat || hasMeetingLng) {
+      meetingPoint = (hasMeetingLat && hasMeetingLng)
+        ? validGuineaCoords(b.meeting_lat, b.meeting_lng, false) : null;
+      if (!meetingPoint) {
+        return send(res, 400, { ok: false, error: 'Point de rendez-vous invalide (coordonnées en Guinée attendues).' });
+      }
+    }
 
     if (!validId(driverId) || !driver || !validPhone(phone) || !SCOPES.includes(type) || !from || !to || from === to) {
       return send(res, 400, { ok: false, error: 'Champs obligatoires manquants ou invalides.' });
@@ -231,6 +251,13 @@ export default async function handler(req, res) {
       version: 1,
       options,
       meeting,
+      meeting_lat: meetingPoint ? meetingPoint.lat
+        : (placeCoords(from) ? placeCoords(from).lat : null),
+      meeting_lng: meetingPoint ? meetingPoint.lng
+        : (placeCoords(from) ? placeCoords(from).lng : null),
+      dest_lat: placeCoords(to) ? placeCoords(to).lat : null,
+      dest_lng: placeCoords(to) ? placeCoords(to).lng : null,
+      location_sharing: false,
       desc,
       car,
       status: 'active',
@@ -265,6 +292,11 @@ export default async function handler(req, res) {
         for (const bk of bookings.filter((x) => x.ride_id === id)) {
           await delBlob(bk._pathname, t).catch(() => {});
         }
+        /* Lot 3 : les liens de partage du trajet supprimé disparaissent. */
+        const shares = await listJson('shares/', t);
+        for (const sh of shares.filter((x) => x.ride_id === id)) {
+          if (sh._pathname) await delBlob(sh._pathname, t).catch(() => {});
+        }
         await logAdmin('ride_deleted', { ride_id: id, driver_id: ride.driver_id }, t);
         return send(res, 200, { ok: true });
       } catch (e) {
@@ -284,9 +316,19 @@ export default async function handler(req, res) {
       return send(res, 403, { ok: false, error: 'Seul le conducteur peut annuler ce trajet.' });
     }
     if (ride.status === 'cancelled') {
+      /* Lot 3 : même en annulation répétée, aucune position ne subsiste. */
+      if (ride.driver_location || ride.prev_location || ride.location_sharing) {
+        clearRideLocation(ride);
+        await putJson('rides/' + id + '.json', ride, t).catch(() => {});
+      }
       return send(res, 200, { ok: true, already: true });
     }
     ride.status = 'cancelled';
+    ride.cancelled_at = new Date().toISOString();
+    /* Lot 3 : annulation = partage arrêté, positions supprimées ;
+       les liens de partage sont ignorés par GET /api/trip-status?share=
+       (trajet annulé refusé). */
+    clearRideLocation(ride);
     ride.version = (ride.version || 1) + 1;
     try {
       await putJson('rides/' + id + '.json', ride, t);

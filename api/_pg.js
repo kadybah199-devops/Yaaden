@@ -108,7 +108,7 @@ CREATE TABLE IF NOT EXISTS rides (
   car TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','cancelled')),
   trip_status TEXT NOT NULL DEFAULT 'idle'
-    CHECK (trip_status IN ('idle','arriving','arrived','completed')),
+    CHECK (trip_status IN ('idle','arriving','arrived','in_progress','finished','completed')),
   trip_status_at TIMESTAMPTZ, version INTEGER NOT NULL DEFAULT 1,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   data JSONB NOT NULL DEFAULT '{}'::jsonb,

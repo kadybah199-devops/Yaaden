@@ -11,13 +11,17 @@ import { send, handleOptions, requireToken, adminOk, clean, newId, readBody,
   getJson, putJson, listJson, todayISO,
   requireDevice, rateLimited, clientIp, logAdmin,
   accountFromSession, accountIdForDevice, driverKey, blockedDriverKeys,
-  pgEnabled, withTransaction, lockRide, lockBooking } from './_lib.js';
+  pgEnabled, withTransaction, lockRide, lockBooking,
+  newMeetingCode, meetingCoords, destCoords } from './_lib.js';
 
 const MAX = { id: 60, name: 80, phone: 30 };
 const MAX_ACTIVE_BOOKINGS = 10;
 
-function publicBooking(b) {
-  return {
+/* Vue d'une réservation. Le code de rendez-vous (Lot 3) n'est inclus
+   que pour le passager propriétaire (opts.owner) : jamais pour le
+   conducteur, l'admin en liste passager, ni le public. */
+function publicBooking(b, opts) {
+  const out = {
     id: b.id,
     created_at: b.created_at,
     ride_id: b.ride_id,
@@ -28,7 +32,11 @@ function publicBooking(b) {
     passenger_verified: !!b.passenger_verified,
     seats: b.seats,
     status: b.status,
+    passenger_present_at: b.passenger_present_at || null,
+    completed_at: b.completed_at || null,
   };
+  if (opts && opts.owner) out.meeting_code = b.meeting_code || null;
+  return out;
 }
 
 /* Résumé du trajet joint aux réservations du passager (permet d'afficher
@@ -40,7 +48,10 @@ function rideSummary(r) {
     driver: r.driver, driver_key: driverKey(r.driver_id),
     plate: r.plate || '', price: r.price, seats: r.seats,
     seats_left: r.seats_left, type: r.type, car: r.car || '',
-    meeting: r.meeting || '', status: r.status,
+    meeting: r.meeting || '',
+    meeting_lat: meetingCoords(r).lat, meeting_lng: meetingCoords(r).lng,
+    dest_lat: destCoords(r).lat, dest_lng: destCoords(r).lng,
+    status: r.status,
     trip_status: r.trip_status || 'idle', phone: r.phone || '',
   };
 }
@@ -97,7 +108,8 @@ export default async function handler(req, res) {
       if (!passengerId) {
         return send(res, 400, { ok: false, error: 'Indiquez passenger_id ou ride_id.' });
       }
-      if (!adminOk(req) && !(await requireDevice(req, res, passengerId, t))) return;
+      const isAdminList = adminOk(req);
+      if (!isAdminList && !(await requireDevice(req, res, passengerId, t))) return;
       const all = await listJson('bookings/', t);
       /* Réservations de l'appareil + celles du compte lié (autre appareil). */
       const myAccount = await accountIdForDevice(passengerId, t);
@@ -106,8 +118,15 @@ export default async function handler(req, res) {
           (myAccount && b.account_id && b.account_id === myAccount)));
       const list = [];
       for (const b of mine) {
+        /* Réservations d'avant le Lot 3 : code généré à la première
+           lecture par le passager propriétaire, puis conservé. */
+        if (!isAdminList && !b.meeting_code) {
+          b.meeting_code = newMeetingCode();
+          await putJson('bookings/' + b.id + '.json', b, t).catch(() => {});
+        }
         const ride = await getJson('rides/' + b.ride_id + '.json', t);
-        list.push(Object.assign(publicBooking(b), { ride: rideSummary(ride) }));
+        list.push(Object.assign(publicBooking(b, { owner: !isAdminList }),
+          { ride: rideSummary(ride) }));
       }
       return send(res, 200, { ok: true, bookings: list });
     } catch (e) {
@@ -183,6 +202,12 @@ export default async function handler(req, res) {
       return send(res, 400, { ok: false, error: 'Plus assez de places sur ce trajet.' });
     }
     const id = newId();
+    /* Code unique parmi les réservations confirmées de ce trajet. */
+    const usedCodes = new Set(all
+      .filter((x) => x.ride_id === rideId && x.status === 'confirmed')
+      .map((x) => x.meeting_code));
+    let meetingCode = newMeetingCode();
+    while (usedCodes.has(meetingCode)) meetingCode = newMeetingCode();
     const booking = {
       id,
       created_at: new Date().toISOString(),
@@ -195,6 +220,8 @@ export default async function handler(req, res) {
       passenger_name: passengerName,
       passenger_phone: passengerPhone,
       seats,
+      /* Lot 3 : code de rendez-vous à montrer au conducteur au départ. */
+      meeting_code: meetingCode,
       status: 'confirmed',
     };
     try {
@@ -215,7 +242,7 @@ export default async function handler(req, res) {
       const seatsLeft = await syncSeatsLeft(ride, t);
       return send(res, 200, {
         ok: true,
-        booking: publicBooking(booking),
+        booking: publicBooking(booking, { owner: true }),
         seats_left: seatsLeft,
         driver_phone: ride.phone,
       });

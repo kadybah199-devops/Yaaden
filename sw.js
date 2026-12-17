@@ -1,5 +1,5 @@
 /* Yaaden — service worker : l'appli fonctionne hors connexion après la première visite. */
-const CACHE = 'yaaden-v7-9';
+const CACHE = 'yaaden-v8-0';
 const FILES = [
   './',
   './index.html',

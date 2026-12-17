@@ -1,5 +1,8 @@
 /* Yaaden — covoiturage en Guinée. Un service Digifind.
-   V7.9 : backend partagé, comptes téléphone, avis/signalements, Lot 3
+   V8.0 (Phase 14, variante D) : corridors populaires, filtres de
+   résultats, publication progressive, réservations groupées,
+   notifications typées, états explicites. Backend partagé, comptes
+   téléphone, avis/signalements, Lot 3
    (carte, suivi de trajet, code de rendez-vous, SOS) et Lot 4 —
    notifications (centre + Web Push), messagerie par réservation,
    paiement espèces déclaré, favoris, historique, CGU. Hors ligne,
@@ -7,6 +10,7 @@
 'use strict';
 
 /* ---------- Constantes ---------- */
+const APP_VERSION = '8.0.0';
 const CITIES = ['Conakry','Kindia','Mamou','Labé','Kankan','Nzérékoré','Boké','Faranah','Siguiri','Coyah','Dubréka'];
 /* Communes et quartiers de Conakry pour les trajets en ville. */
 const CONAKRY_PLACES = ['Kaloum','Dixinn','Ratoma','Matam','Matoto','Kipé','Taouyah','Lambanyi','Cosa','Hamdallaye','Bambéto','Kaporo','Enco 5','Sangoyah','Nongo','Sonfonia','Kagbélen','Madina','Bonfi','Coléah'];
@@ -36,7 +40,7 @@ const API_BASE = 'https://yaaden.vercel.app/api';
 /* WhatsApp d'assistance Yaaden (équipe Digifind à Conakry). */
 const SUPPORT_WA = '224620685645';
 const SUPPORT_WA_MSG = 'Bonjour, j\u2019ai besoin d\u2019aide sur Yaaden.';
-const AVATAR_COLORS = ['#00B894','#3DDC97','#4D9DE0','#8B7CF6','#E86AA8','#2BB3A3','#1B6FA8','#5B4DBC'];
+const AVATAR_COLORS = ['#14532D','#0B2A4A','#B44A1F','#0A7C5C','#8A5A00','#7A3B12','#1E5B3A','#5B4A2F']; /* palette D, blanc AA */
 /* Coordonnées approximatives des lieux de départ — pour « Près de moi ». */
 const PLACE_COORDS = {
   'Conakry':[9.51,-13.71], 'Kindia':[10.06,-12.85], 'Mamou':[10.38,-12.09],
@@ -87,6 +91,13 @@ let blockedKeys = loadJSON(LS_BLOCKED, []); /* conducteurs bloqués */
 let ratedBookings = loadJSON(LS_RATED, []);
 let serverOnline = false;
 let refreshing = false;
+/* Phase 14 : état explicite des résultats (chargement / prêt / hors
+   ligne / erreur serveur), tri choisi et dernière liste chargée
+   (les filtres s'appliquent côté client, sans nouvel appel réseau). */
+let resultsLoadState = 'loading'; /* 'loading' | 'ready' | 'offline' | 'error' */
+let resultsSort = 'pertinence';   /* 'pertinence' | 'prix' | 'heure' | 'places' */
+let lastResultsBase = null;
+let lastResultsTitle = '';
 
 /* ---------- Utilitaires ---------- */
 function loadJSON(key, fallback) {
@@ -298,6 +309,7 @@ async function syncPending() {
 async function refreshServer() {
   if (refreshing) return;
   refreshing = true;
+  if (resultsLoadState !== 'ready') resultsLoadState = 'loading';
   try {
     await ensureDevice();
     const ridesRes = await apiFetch('/rides');
@@ -348,6 +360,10 @@ async function refreshServer() {
     await syncPending();
   } catch (e) { serverOnline = false; }
   refreshing = false;
+  /* État explicite : prêt si le serveur a répondu, hors ligne si le
+     téléphone n'a pas de réseau, erreur sinon (serveur injoignable). */
+  resultsLoadState = serverOnline ? 'ready'
+    : (typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'error');
   renderPublishNote();
   refreshResults();
   renderMyTrips();
@@ -442,8 +458,19 @@ function insuranceLineHTML(trip) {
   if (st === 'expired') return '<div class="verify-line none"><svg class="ic"><use href="#i-shield"/></svg><span><b>Assurance déclarée expirée.</b>' + base + '</span></div>';
   return '<div class="verify-line none"><svg class="ic"><use href="#i-shield"/></svg><span><b>Assurance non déclarée</b> par le conducteur.' + base + '</span></div>';
 }
-function verifyLineHTML(v) {
-  if (v.status === 'verified') return '<div class="verify-line ok"><svg class="ic"><use href="#i-shield"/></svg><span><b>Conducteur vérifié</b> — pièce d\u2019identité et permis contrôlés par l\u2019équipe Yaaden.</span></div>';
+function verifyLineHTML(v, trip) {
+  if (v.status === 'verified') {
+    /* Coches uniquement pour les documents réellement contrôlés :
+       pièce d'identité + permis (badge vérifié), assurance seulement
+       si son document a été contrôlé (jamais sur simple déclaration). */
+    let docs = '<span class="doc-check"><svg class="ic"><use href="#i-check"/></svg>Pièce d\u2019identité</span>' +
+      '<span class="doc-check"><svg class="ic"><use href="#i-check"/></svg>Permis de conduire</span>';
+    if (trip && trip.insurance_status === 'verified_document') {
+      docs += '<span class="doc-check"><svg class="ic"><use href="#i-check"/></svg>Assurance (document contrôlé)</span>';
+    }
+    return '<div class="verify-line ok"><svg class="ic"><use href="#i-shield"/></svg><span><b>Conducteur vérifié</b> — documents contrôlés par l\u2019équipe Yaaden.' +
+      '<span class="doc-checks">' + docs + '</span></span></div>';
+  }
   if (v.status === 'pending') return '<div class="verify-line pending"><svg class="ic"><use href="#i-clock"/></svg><span><b>Vérification en cours</b> — documents envoyés, contrôle sous 24 h.</span></div>';
   return '<div class="verify-line none"><svg class="ic"><use href="#i-shield"/></svg><span><b>Identité non vérifiée.</b> Échangez sur WhatsApp avec le conducteur avant le départ.</span></div>';
 }
@@ -578,9 +605,10 @@ function estimateHTML(trip) {
   const c = tripCoords(trip);
   const est = estimateRoute(c.meeting, c.dest, trip.type);
   if (!est) return '';
-  return '<p class="map-estimate"><svg class="ic"><use href="#i-car"/></svg> ' +
+  return '<p class="map-estimate"><svg class="ic"><use href="#i-car"/></svg><span>' +
     esc(trip.from) + ' → ' + esc(trip.to) + ' : environ <b>' + esc(fmtKm(est.km)) +
-    '</b>, <b>' + esc(fmtMinutes(est.minutes)) + '</b> de route (estimation).</p>';
+    '</b>, <b>' + esc(fmtMinutes(est.minutes)) + '</b> de route ' +
+    '<span class="estimate-tag">(estimation)</span>.</span></p>';
 }
 function mapFallbackHTML(points) {
   const items = points.map(function (pt) {
@@ -619,10 +647,37 @@ function mountMap(elId, points) {
     box.innerHTML = '';
     const map = L.map(box, { scrollWheelZoom: false });
     liveMaps[elId] = map;
-    L.tileLayer(OSM_TILES, {
+    const tiles = L.tileLayer(OSM_TILES, {
       maxZoom: 18,
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>'
     }).addTo(map);
+    /* Échec des tuiles (403, connexion faible…) : si aucune tuile ne
+       charge et que les erreurs s'accumulent, on revient au repli
+       coordonnées au lieu d'une carte cassée. */
+    let tileLoaded = false, tileErrors = 0;
+    tiles.on('tileload', function () { tileLoaded = true; });
+    tiles.on('tileerror', function () {
+      tileErrors++;
+      if (tileLoaded || tileErrors < 3) return;
+      if (document.getElementById(elId) !== box) return;
+      try { map.remove(); } catch (e) {}
+      delete liveMaps[elId];
+      box.innerHTML = '<div class="map-fallback"><p><b>Carte indisponible</b> ' +
+        '(les tuiles OpenStreetMap ne chargent pas — connexion faible ?). ' +
+        'Voici les coordonnées :</p></div>' + mapFallbackHTML(pts);
+    });
+    /* Légende des points (rendez-vous / conducteur / arrivée). */
+    const legend = L.control({ position: 'bottomleft' });
+    legend.onAdd = function () {
+      const div = L.DomUtil.create('div', 'map-legend');
+      div.style.cssText = 'background:rgba(255,255,255,.92);border-radius:8px;' +
+        'padding:4px 8px;font-size:11px;line-height:1.5;color:#2B2118';
+      div.innerHTML = '<span><i style="display:inline-block;width:9px;height:9px;border-radius:50%;background:#00B894"></i> Rendez-vous</span> ' +
+        '<span><i style="display:inline-block;width:9px;height:9px;border-radius:50%;background:#FF5A6E"></i> Conducteur</span> ' +
+        '<span><i style="display:inline-block;width:9px;height:9px;border-radius:50%;background:#FFC531"></i> Arrivée</span>';
+      return div;
+    };
+    legend.addTo(map);
     const colors = { meeting: '#00B894', dest: '#FFC531', driver: '#FF5A6E', me: '#4D9DE0' };
     const latlngs = pts.map(function (pt) { return [pt.lat, pt.lng]; });
     if (latlngs.length > 1) {
@@ -686,8 +741,9 @@ function alertsHTML(trip) {
 function sosButtonHTML(trip) {
   const st = effectiveStatus(trip);
   if (['arriving', 'arrived', 'in_progress'].indexOf(st) === -1) return '';
-  return '<button type="button" class="btn btn-sos btn-small" data-sos-open="' + esc(trip.id) + '">' +
-    '<svg class="ic"><use href="#i-shield"/></svg> SOS</button>';
+  return '<button type="button" class="btn btn-sos btn-small" data-sos-open="' + esc(trip.id) + '" ' +
+    'aria-label="SOS — aide urgente pendant le trajet">' +
+    '<svg class="ic"><use href="#i-shield"/></svg> SOS — aide urgente</button>';
 }
 async function fetchTripStatus(serverId) {
   const res = await apiFetch('/trip-status?ride_id=' + encodeURIComponent(serverId));
@@ -820,6 +876,8 @@ function driverPanelInner(trip) {
     '<div class="live-actions">' +
     '<button type="button" class="btn btn-navy btn-small" data-live-action="finish" data-ride-id="' + esc(trip.serverId) + '"' +
       dis(st !== 'in_progress') + '>Terminer le trajet</button>' +
+    '<button type="button" class="btn btn-outline btn-small btn-report" data-sos-open="' + esc(trip.id) + '">' +
+      '<svg class="ic"><use href="#i-shield"/></svg> Signaler un problème</button>' +
     sosButtonHTML(trip) +
     '</div>';
   return html;
@@ -840,7 +898,9 @@ function passengerPanelInner(trip, booking, panelId) {
   const code = live.my_meeting_code || (booking && booking.meeting_code) || null;
   const present = !!live.my_passenger_present_at;
   const share = shareLinks[trip.serverId];
-  let html = '<div class="live-head"><strong>Suivi du trajet</strong>' +
+  let html = '<div class="live-head"><img class="panel-illustration" src="assets/suivi-gps.svg" ' +
+    'alt="Illustration du suivi GPS du trajet" loading="lazy">' +
+    '<strong>Suivi du trajet</strong>' +
     '<span class="live-status">' + esc(TRIP_STATUS_LABELS[st] || st) + '</span></div>' +
     alertsHTML(trip);
   if (code) {
@@ -868,10 +928,24 @@ function passengerPanelInner(trip, booking, panelId) {
       ? 'Le conducteur partage sa position : elle apparaîtra ici dès sa réception.'
       : 'Le conducteur ne partage pas encore sa position. Il vous préviendra quand il approchera.') + '</p>';
   }
+  /* Actions bien distinctes : Contacter / Signaler / SOS. Le partage
+     du trajet à un proche suit juste en dessous. */
+  const contactMsg = 'Bonjour ' + trip.driver + ' ! Je suis votre passager Yaaden pour le trajet ' +
+    trip.from + ' → ' + trip.to + ' du ' + shortDate(trip.date) + ' à ' + trip.time + '.';
   html += '<div class="live-actions">' +
     '<button type="button" class="btn btn-primary btn-small" data-live-action="presence" data-ride-id="' + esc(trip.serverId) + '"' +
       (present || st === 'finished' ? ' disabled' : '') + '>' +
       (present ? 'Présence confirmée ✓' : 'Je suis au rendez-vous') + '</button>' +
+    (trip.phone
+      ? '<a class="btn btn-wa btn-small btn-contact" href="' + waLink(trip.phone, contactMsg) +
+        '" target="_blank" rel="noopener"><svg class="ic"><use href="#i-wa"/></svg> Contacter le conducteur</a>'
+      : (booking && booking.serverBookingId
+        ? '<button type="button" class="btn btn-primary btn-small btn-contact" data-msg-open="' +
+          esc(booking.serverBookingId) + '" data-msg-title="Messages — ' + esc(trip.driver) +
+          '"><svg class="ic"><use href="#i-chat"/></svg> Contacter le conducteur</button>'
+        : '')) +
+    '<button type="button" class="btn btn-outline btn-small btn-report" data-sos-open="' + esc(trip.id) + '">' +
+      '<svg class="ic"><use href="#i-shield"/></svg> Signaler un problème</button>' +
     sosButtonHTML(trip) +
     '</div>';
   /* Partage du trajet à un proche (lien temporaire révocable). */
@@ -888,7 +962,7 @@ function passengerPanelInner(trip, booking, panelId) {
       '<button type="button" class="btn btn-danger btn-small" data-live-action="revoke-share" data-ride-id="' + esc(trip.serverId) + '">Révoquer le lien</button>' +
       '</div></div>';
   } else {
-    html += '<div class="live-actions"><button type="button" class="btn btn-outline btn-small" ' +
+    html += '<div class="live-actions"><button type="button" class="btn btn-outline btn-small btn-share-trip" ' +
       'data-live-action="create-share" data-ride-id="' + esc(trip.serverId) + '"' +
       (st === 'finished' ? ' disabled' : '') + '>' +
       '<svg class="ic"><use href="#i-send"/></svg> Partager mon trajet à un proche</button></div>';
@@ -1048,6 +1122,8 @@ function openSos(tripId) {
     shortDate(trip.date) + ' à ' + trip.time + ' avec ' + trip.driver +
     '. J’ai besoin d’aide.';
   document.getElementById('sos-body').innerHTML =
+    '<img class="panel-illustration sos-illustration" src="assets/securite-sos.svg" ' +
+    'alt="Illustration sécurité et SOS" loading="lazy">' +
     '<h2 id="sos-title">SOS — ' + esc(trip.from) + ' → ' + esc(trip.to) + '</h2>' +
     '<p class="sos-honest"><b>Yaaden ne contacte pas les secours à votre place</b> et ne peut pas ' +
     'intervenir directement. En cas de danger immédiat, appelez vous-même un proche ou les ' +
@@ -1182,7 +1258,7 @@ async function renderSuivi(token) {
     }
     html += '<p class="live-note">Page de suivi en lecture seule, partagée par le passager. ' +
       'Yaaden ne contacte pas les secours à votre place : en cas d’inquiétude, appelez votre proche ' +
-      'ou le support Yaaden au +224 620 68 56 45.</p>';
+      'ou le support Yaaden au <a href="tel:+224620685645">+224 620 68 56 45</a>.</p>';
     box.innerHTML = html;
     mountMap('map-suivi', tripMapPoints(trip, fakeLive));
     if (trip.trip_status === 'finished' && suiviTimer) {
@@ -1281,19 +1357,74 @@ function tripCardHTML(trip) {
     '</div>' +
   '</button>';
 }
+/* Bandeau d'état au-dessus des résultats : hors ligne / erreur serveur.
+   Explicite, jamais silencieux ; les trajets locaux restent affichés. */
+function resultsStatusHTML() {
+  if (resultsLoadState === 'offline') {
+    return '<div class="results-status offline" role="status">' +
+      '<img class="state-illustration" src="assets/hors-ligne.svg" ' +
+      'alt="Illustration : pas de connexion internet" loading="lazy">' +
+      '<span><b>Vous êtes hors ligne.</b> Voici les trajets déjà connus de ce ' +
+      'téléphone ; ils seront actualisés dès le retour de la connexion.</span>' +
+      '<button type="button" class="btn btn-outline btn-small" id="results-retry">Réessayer</button></div>';
+  }
+  if (resultsLoadState === 'error') {
+    return '<div class="results-status error" role="status">' +
+      '<img class="state-illustration" src="assets/hors-ligne.svg" ' +
+      'alt="Illustration : connexion au serveur impossible" loading="lazy">' +
+      '<span><b>Impossible de joindre Yaaden pour le moment.</b> Voici les ' +
+      'trajets déjà connus de ce téléphone.</span>' +
+      '<button type="button" class="btn btn-outline btn-small" id="results-retry">Réessayer</button></div>';
+  }
+  return '';
+}
 function renderResults(list, title) {
   const box = document.getElementById('results');
-  document.getElementById('results-title').textContent = title || 'Prochains départs';
-  document.getElementById('results-count').textContent = list.length ? list.length + ' trajet' + (list.length > 1 ? 's' : '') : '';
+  if (!box) return;
+  const titleEl = document.getElementById('results-title');
+  if (titleEl) titleEl.textContent = title || 'Prochains départs';
+  const countEl = document.getElementById('results-count');
+  if (countEl) countEl.textContent = list.length ? list.length + ' trajet' + (list.length > 1 ? 's' : '') : '';
+  const status = resultsStatusHTML();
+  if (!list.length && resultsLoadState === 'loading') {
+    box.innerHTML = '<div class="empty results-loading" role="status" aria-busy="true">' +
+      '<strong>Chargement des trajets…</strong>' +
+      '<p>Nous cherchons les prochains départs. Sur connexion faible, cela peut prendre quelques secondes.</p></div>';
+    return;
+  }
   if (!list.length) {
-    box.innerHTML = '<div class="empty"><strong>Aucun trajet pour le moment</strong>' +
-      '<p>Les trajets publiés par les conducteurs apparaîtront ici. Essayez une autre date, ou publiez votre propre trajet.</p>' +
+    const filtered = !!(lastSearch || verifiedOnly || resultsSort !== 'pertinence');
+    box.innerHTML = status + '<div class="empty">' +
+      '<img class="state-illustration" src="assets/etat-vide.svg" ' +
+      'alt="Illustration : aucun trajet trouvé" loading="lazy">' +
+      '<strong>' + (filtered ? 'Aucun trajet avec ces critères' : 'Aucun trajet pour le moment') + '</strong>' +
+      '<p>' + (filtered
+        ? 'Essayez une autre date, retirez le filtre « vérifiés uniquement », ou affichez tous les départs.'
+        : 'Les trajets publiés par les conducteurs apparaîtront ici. Essayez une autre date, ou publiez votre propre trajet.') + '</p>' +
+      (filtered
+        ? '<button type="button" class="btn btn-outline btn-small" id="empty-clear">Afficher tous les départs</button> '
+        : '') +
       '<button type="button" class="btn btn-navy btn-small" id="empty-publish">Publier un trajet</button></div>';
     const b = document.getElementById('empty-publish');
     if (b) b.addEventListener('click', function () { showScreen('publish'); });
-    return;
+    const clear = document.getElementById('empty-clear');
+    if (clear) clear.addEventListener('click', function () {
+      verifiedOnly = false;
+      resultsSort = 'pertinence';
+      const cb = document.getElementById('verified-only');
+      if (cb) cb.checked = false;
+      renderResultsFilters();
+      showAll();
+    });
+  } else {
+    box.innerHTML = status + list.map(tripCardHTML).join('');
   }
-  box.innerHTML = list.map(tripCardHTML).join('');
+  const retry = document.getElementById('results-retry');
+  if (retry) retry.addEventListener('click', function () {
+    resultsLoadState = 'loading';
+    refreshResults();
+    refreshServer();
+  });
 }
 function upcomingTrips(type) {
   const today = dateFromOffset(0);
@@ -1304,7 +1435,8 @@ function upcomingTrips(type) {
   });
 }
 function ratingPillHTML(trip) {
-  if (!trip.rating_count) return '';
+  /* Note réelle uniquement : sans avis de passagers, rien ne s'affiche. */
+  if (!trip.rating_count || trip.rating_avg === null || trip.rating_avg === undefined) return '';
   return '<span class="pill rating"><svg class="ic"><use href="#i-star"/></svg>' +
     esc(String(trip.rating_avg).replace('.', ',')) + ' (' + trip.rating_count + ' avis)</span>';
 }
@@ -1328,21 +1460,37 @@ function publishedTrips() {
 function typeTitle(type) {
   return type === 'ville' ? 'Prochains départs · En ville à Conakry' : 'Prochains départs · Entre villes';
 }
-/* Filtres actifs : conducteurs vérifiés, puis « Près de moi » (ou tri par distance). */
+/* Filtres actifs : conducteurs vérifiés, puis « Près de moi » (ou tri
+   par distance), puis tri choisi dans #results-filters. Tout est
+   appliqué côté client sur les résultats déjà chargés. */
 function applyFilters(list) {
   let out = list;
   if (verifiedOnly) out = out.filter(function (t) { return driverVerification(t).status === 'verified'; });
   if (geoMode && userPos) {
     const near = nearbyTrips(out, searchType);
     out = near.length ? near : sortByDistance(out);
-  } else if (userPos) {
+  } else if (userPos && resultsSort === 'pertinence') {
     out = sortByDistance(out);
+  }
+  if (resultsSort === 'prix') {
+    out = out.slice().sort(function (a, b) {
+      return (a.price - b.price) || (a.date + a.time).localeCompare(b.date + b.time);
+    });
+  } else if (resultsSort === 'heure') {
+    out = out.slice().sort(function (a, b) {
+      return (a.date + a.time).localeCompare(b.date + b.time);
+    });
+  } else if (resultsSort === 'places') {
+    out = out.slice().sort(function (a, b) {
+      return (seatsLeft(b) - seatsLeft(a)) || (a.date + a.time).localeCompare(b.date + b.time);
+    });
   }
   return out;
 }
 /* Bandeau « voitures près de vous » au-dessus des résultats. */
 function renderGeoBanner(list) {
   const b = document.getElementById('geo-banner');
+  if (!b) return;
   if (!userPos) { b.hidden = true; return; }
   const near = nearbyTrips(list, searchType);
   if (geoMode) {
@@ -1358,6 +1506,8 @@ function renderGeoBanner(list) {
   }
 }
 function renderSearchResults(list, title) {
+  lastResultsBase = list.slice();
+  lastResultsTitle = title || '';
   const filtered = applyFilters(list);
   if (geoMode && userPos && !lastSearch) title = 'Voitures près de vous';
   renderResults(filtered, title);
@@ -1376,6 +1526,7 @@ function refreshResults() {
 /* Bouton « Voitures près de moi » : demande la position, puis montre les départs proches. */
 function toggleGeo() {
   const btn = document.getElementById('geo-btn');
+  if (!btn) return;
   if (geoMode) {
     geoMode = false;
     btn.classList.remove('active');
@@ -1396,6 +1547,266 @@ function toggleGeo() {
     btn.classList.remove('loading');
     toast('Impossible de vous localiser. Vérifiez que la localisation est autorisée pour Yaaden.');
   }, { enableHighAccuracy:false, timeout:8000, maximumAge:60000 });
+}
+
+/* ================= Phase 14 (variante D) =================
+   Corridors populaires, filtres de résultats, publication progressive.
+   Chaque bloc est optionnel : si le conteneur (#corridors,
+   #results-filters, #publish-progress) est absent du HTML, le code
+   ne fait rien et l'application fonctionne comme avant. */
+
+/* ----- Corridors populaires numérotés -----
+   Noms exacts des listes existantes : Kipé, Kaloum, Bambéto, Matoto
+   (CONAKRY_PLACES) et Conakry, Kindia (CITIES). */
+const CORRIDORS = [
+  { num: '01', from: 'Kipé', to: 'Kaloum', type: 'ville',
+    label: 'En ville · Conakry', img: 'assets/corridor-1.svg' },
+  { num: '02', from: 'Bambéto', to: 'Matoto', type: 'ville',
+    label: 'En ville · Conakry', img: 'assets/corridor-2.svg' },
+  { num: '03', from: 'Conakry', to: 'Kindia', type: 'inter',
+    label: 'Entre villes', img: 'assets/corridor-3.svg' }
+];
+function renderCorridors() {
+  const box = document.getElementById('corridors');
+  if (!box) return;
+  box.innerHTML = CORRIDORS.map(function (c, i) {
+    return '<button type="button" class="corridor-card" data-corridor="' + i + '" ' +
+      'aria-label="Rechercher les trajets ' + esc(c.from) + ' vers ' + esc(c.to) + '">' +
+      '<span class="corridor-num" aria-hidden="true">' + c.num + '</span>' +
+      '<img class="corridor-illustration" src="' + c.img + '" loading="lazy" ' +
+      'alt="Illustration du corridor ' + esc(c.from) + ' vers ' + esc(c.to) + '">' +
+      '<span class="corridor-route">' + esc(c.from) +
+      ' <span class="arrow" aria-hidden="true">→</span> ' + esc(c.to) + '</span>' +
+      '<span class="corridor-label">' + esc(c.label) + '</span>' +
+      '<svg class="ic chev" aria-hidden="true"><use href="#i-chev"/></svg></button>';
+  }).join('');
+  if (!box.dataset.bound) {
+    box.dataset.bound = '1';
+    box.addEventListener('click', function (e) {
+      const btn = e.target.closest('[data-corridor]');
+      if (!btn) return;
+      const c = CORRIDORS[Number(btn.dataset.corridor)];
+      if (c) openCorridor(c);
+    });
+  }
+}
+/* Clic corridor : pré-remplit la recherche (bon type ville/inter) et
+   affiche les résultats, toutes dates confondues (comme les chips
+   populaires existantes). */
+function openCorridor(c) {
+  const screen = document.getElementById('screen-search');
+  if (screen && !screen.classList.contains('active')) showScreen('search');
+  setSearchType(c.type);
+  const fromEl = document.getElementById('from');
+  const toEl = document.getElementById('to');
+  const dateEl = document.getElementById('date');
+  if (fromEl) fromEl.value = c.from;
+  if (toEl) toEl.value = c.to;
+  if (dateEl) dateEl.value = '';
+  runSearch();
+}
+
+/* ----- Filtres des résultats (#results-filters) -----
+   Tri prix croissant / heure de départ / places restantes et
+   « vérifiés uniquement », appliqués côté client sur la dernière
+   liste chargée, sans nouvel appel réseau. */
+const RESULT_SORTS = [
+  { id: 'pertinence', label: 'Pertinence' },
+  { id: 'prix', label: 'Prix croissant' },
+  { id: 'heure', label: 'Heure de départ' },
+  { id: 'places', label: 'Places restantes' }
+];
+function renderResultsFilters() {
+  const box = document.getElementById('results-filters');
+  if (!box) return;
+  if (!box.dataset.built) {
+    box.dataset.built = '1';
+    box.innerHTML = '<span class="results-filters-label" id="results-filters-label">Trier :</span>' +
+      RESULT_SORTS.map(function (o) {
+        return '<button type="button" class="filter-chip" data-result-sort="' + o.id + '">' +
+          esc(o.label) + '</button>';
+      }).join('') +
+      '<button type="button" class="filter-chip filter-verified" data-result-verified="1" ' +
+      'aria-pressed="false"><svg class="ic"><use href="#i-shield"/></svg> Vérifiés uniquement</button>';
+    box.addEventListener('click', function (e) {
+      const sortBtn = e.target.closest('[data-result-sort]');
+      const verBtn = e.target.closest('[data-result-verified]');
+      if (sortBtn) {
+        resultsSort = sortBtn.dataset.resultSort;
+      } else if (verBtn) {
+        verifiedOnly = !verifiedOnly;
+        const cb = document.getElementById('verified-only');
+        if (cb) cb.checked = verifiedOnly;
+      } else {
+        return;
+      }
+      renderResultsFilters();
+      if (lastResultsBase) renderSearchResults(lastResultsBase, lastResultsTitle);
+      else refreshResults();
+    });
+  }
+  box.querySelectorAll('[data-result-sort]').forEach(function (b) {
+    const on = b.dataset.resultSort === resultsSort;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+  const ver = box.querySelector('[data-result-verified]');
+  if (ver) {
+    ver.classList.toggle('active', verifiedOnly);
+    ver.setAttribute('aria-pressed', verifiedOnly ? 'true' : 'false');
+  }
+}
+
+/* ----- Publication progressive (#publish-progress) -----
+   Choix documenté : implémentation minimale sûre. Les champs restent
+   tous visibles et dans le même formulaire (ids et soumission finale
+   inchangés, aucun risque de champ requis masqué ni de perte en
+   revenant en arrière). L'indicateur regroupe visuellement les champs
+   en 3 étapes, Précédent/Suivant naviguent par section avec
+   validation claire à chaque étape. */
+const PUBLISH_STEPS = [
+  { title: 'Trajet', anchors: ['[data-pub-type]', '#pub-from', '#pub-to'] },
+  { title: 'Date et prix', anchors: ['#pub-date', '#pub-time', '#pub-seats-val', '#pub-price'] },
+  { title: 'Rendez-vous et options',
+    anchors: ['#opt-clim', '#pub-meeting', '#pub-meeting-place', '#pub-use-position', '#pub-desc'] }
+];
+let publishStep = 0;
+function publishStepContainers(stepIdx) {
+  const seen = [];
+  PUBLISH_STEPS[stepIdx].anchors.forEach(function (sel) {
+    const el = document.querySelector(sel);
+    if (!el) return;
+    const box = el.closest('.field-row, .field, fieldset, .segmented, .geo-row') || el;
+    if (seen.indexOf(box) === -1) seen.push(box);
+  });
+  return seen;
+}
+function validatePublishStep(stepIdx) {
+  const val = function (id) {
+    const el = document.getElementById(id);
+    return el ? el.value : '';
+  };
+  if (stepIdx === 0) {
+    if (!val('pub-from') || !val('pub-to')) return 'Choisissez le départ et l’arrivée.';
+    if (val('pub-from') === val('pub-to')) {
+      return 'Le départ et l’arrivée doivent être différents.';
+    }
+  } else if (stepIdx === 1) {
+    if (!val('pub-date')) return 'Choisissez la date de départ.';
+    if (!val('pub-time')) return 'Indiquez l’heure de départ.';
+    const price = Number(val('pub-price'));
+    if (!price || price < 10000) {
+      return 'Indiquez un prix par place d’au moins 10 000 GNF.';
+    }
+  }
+  return ''; /* étape 3 : rendez-vous et options facultatifs */
+}
+function renderPublishProgress() {
+  const box = document.getElementById('publish-progress');
+  if (!box) return;
+  const total = PUBLISH_STEPS.length;
+  box.innerHTML =
+    '<ol class="publish-steps">' + PUBLISH_STEPS.map(function (st, i) {
+      return '<li><button type="button" class="publish-step-btn' +
+        (i === publishStep ? ' active' : '') + (i < publishStep ? ' done' : '') +
+        '" data-publish-step-go="' + i + '"' +
+        (i === publishStep ? ' aria-current="step"' : '') + '>' +
+        '<span class="publish-step-num" aria-hidden="true">' + (i + 1) + '</span> ' +
+        esc(st.title) + '</button></li>';
+    }).join('') + '</ol>' +
+    '<div class="publish-progress-bar" role="progressbar" aria-valuemin="1" ' +
+    'aria-valuemax="' + total + '" aria-valuenow="' + (publishStep + 1) + '" ' +
+    'aria-label="Étape ' + (publishStep + 1) + ' sur ' + total + ' : ' +
+    esc(PUBLISH_STEPS[publishStep].title) + '">' +
+    '<span class="publish-progress-fill" style="width:' +
+    Math.round((publishStep + 1) / total * 100) + '%"></span></div>' +
+    '<p class="publish-progress-note">Étape ' + (publishStep + 1) + ' sur ' + total +
+    ' — ' + esc(PUBLISH_STEPS[publishStep].title) +
+    '. Vous pouvez revenir en arrière sans perdre ce que vous avez saisi.</p>' +
+    '<div class="publish-progress-nav">' +
+    '<button type="button" class="btn btn-outline btn-small" data-publish-prev="1"' +
+    (publishStep === 0 ? ' disabled' : '') + '>← Précédent</button>' +
+    '<button type="button" class="btn btn-primary btn-small" data-publish-next="1">' +
+    (publishStep === total - 1 ? 'Aller à la publication ↓' : 'Suivant →') + '</button></div>';
+  /* Surlignage visuel de la section courante (classe pour le CSS). */
+  PUBLISH_STEPS.forEach(function (_, i) {
+    publishStepContainers(i).forEach(function (el) {
+      el.classList.toggle('publish-step-current', i === publishStep);
+      el.dataset.publishStep = String(i + 1);
+    });
+  });
+}
+function goPublishStep(target, scroll) {
+  target = Math.max(0, Math.min(PUBLISH_STEPS.length - 1, target));
+  if (target > publishStep) {
+    for (let i = publishStep; i < target; i++) {
+      const err = validatePublishStep(i);
+      if (err) { toast(err); publishStep = i; renderPublishProgress(); return false; }
+    }
+  }
+  publishStep = target;
+  renderPublishProgress();
+  if (scroll) {
+    const first = publishStepContainers(publishStep)[0];
+    if (first) first.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+  return true;
+}
+function initPublishProgress() {
+  const box = document.getElementById('publish-progress');
+  const form = document.getElementById('publish-form');
+  if (!box || !form) return;
+  renderPublishProgress();
+  box.addEventListener('click', function (e) {
+    if (e.target.closest('[data-publish-prev]')) { goPublishStep(publishStep - 1, true); return; }
+    if (e.target.closest('[data-publish-next]')) {
+      if (publishStep === PUBLISH_STEPS.length - 1) {
+        const err = validatePublishStep(0) || validatePublishStep(1);
+        if (err) { toast(err); return; }
+        const submit = form.querySelector('button[type="submit"]');
+        if (submit) submit.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        toast('Tout est prêt : vérifiez, puis touchez « Publier mon trajet ».');
+        return;
+      }
+      goPublishStep(publishStep + 1, true);
+      return;
+    }
+    const go = e.target.closest('[data-publish-step-go]');
+    if (go) goPublishStep(Number(go.dataset.publishStepGo), true);
+  });
+  /* L'indicateur suit le champ touché, sans déplacer l'écran. */
+  form.addEventListener('focusin', function (e) {
+    for (let i = 0; i < PUBLISH_STEPS.length; i++) {
+      const hit = PUBLISH_STEPS[i].anchors.some(function (sel) {
+        const el = document.querySelector(sel);
+        return el && (el === e.target || el.contains(e.target));
+      });
+      if (hit && i !== publishStep) { publishStep = i; renderPublishProgress(); }
+      if (hit) break;
+    }
+  });
+}
+
+/* Branchements Phase 14 (appelé par init, tous optionnels). */
+function initPhase14() {
+  /* Illustration absente (fichier pas encore livré) : on la retire
+     proprement au lieu d'afficher une image cassée. */
+  document.addEventListener('error', function (e) {
+    const t = e.target;
+    if (t && t.tagName === 'IMG' &&
+        /(state-illustration|panel-illustration|corridor-illustration)/.test(t.className || '')) {
+      t.remove();
+    }
+  }, true);
+  window.addEventListener('offline', function () {
+    serverOnline = false;
+    resultsLoadState = 'offline';
+    refreshResults();
+  });
+  window.addEventListener('online', function () { refreshServer(); });
+  renderCorridors();
+  renderResultsFilters();
+  initPublishProgress();
 }
 
 /* ---------- Recherche ---------- */
@@ -1435,7 +1846,9 @@ function renderPopularChips() {
     { from:'Conakry', to:'Kankan', price:400000 },
     { from:'Conakry', to:'Boké', price:180000 },
   ];
-  document.getElementById('popular-chips').innerHTML = popular.map(function (p, i) {
+  const chipsBox = document.getElementById('popular-chips');
+  if (!chipsBox) return;
+  chipsBox.innerHTML = popular.map(function (p, i) {
     return '<button type="button" class="chip pop-card" style="background:' + gradients[i % gradients.length] + '" data-from="' + p.from + '" data-to="' + p.to + '">' +
       '<span class="pop-route">' + p.from + ' → ' + p.to + '</span>' +
       '<span class="pop-price">dès ' + fmtGNF(p.price) + '</span></button>';
@@ -1499,6 +1912,23 @@ function setPubType(type) {
 }
 
 /* ---------- Mes trajets ---------- */
+/* Groupe d'affichage d'une réservation : en cours / à venir /
+   terminées / annulées. Les onglets existants ne changent pas. */
+function bookingGroup(booking, trip) {
+  if ((booking && booking.status === 'cancelled') || trip.status === 'cancelled') {
+    return 'annulees';
+  }
+  const st = effectiveStatus(trip);
+  if (st === 'arriving' || st === 'arrived' || st === 'in_progress') return 'en-cours';
+  if (st === 'finished' || trip.date < dateFromOffset(0)) return 'terminees';
+  return 'a-venir';
+}
+const BOOKING_GROUPS = [
+  { id: 'en-cours', label: 'En cours' },
+  { id: 'a-venir', label: 'À venir' },
+  { id: 'terminees', label: 'Terminées' },
+  { id: 'annulees', label: 'Annulées' }
+];
 function renderMyTrips() {
   const box = document.getElementById('my-trips');
   const published = publishedTrips().filter(function (t) { return !t.server || t.status !== 'cancelled'; });
@@ -1518,7 +1948,7 @@ function renderMyTrips() {
       document.getElementById('empty-search').addEventListener('click', function () { showScreen('search'); });
       return;
     }
-    box.innerHTML = bookings.map(function (b) {
+    const bookingCards = bookings.map(function (b) {
       let trip = findTrip(b.tripId);
       if (!trip && b.rideSummary) {
         const r = b.rideSummary;
@@ -1534,7 +1964,8 @@ function renderMyTrips() {
           desc: '', mine: false, verified: false, plate: r.plate || '',
           trip_status: r.trip_status || 'idle', status: r.status || 'active' };
       }
-      if (!trip) return '';
+      if (!trip) return null;
+      const group = bookingGroup(b, trip);
       const finished = trip.date < dateFromOffset(0) || trip.trip_status === 'arrived';
       const canRate = finished && b.serverBookingId &&
         ratedBookings.indexOf(b.serverBookingId) === -1;
@@ -1553,7 +1984,7 @@ function renderMyTrips() {
       const msg = 'Bonjour ' + trip.driver + ' ! Je suis passager Yaaden pour le trajet ' +
         trip.from + ' → ' + trip.to + ' du ' + shortDate(trip.date) + ' à ' + trip.time +
         ' (' + b.seats + ' place' + (b.seats > 1 ? 's' : '') + ').';
-      return '<div>' + tripCardHTML(trip) +
+      return { group: group, html: '<div class="booking-card booking-' + group + '">' + tripCardHTML(trip) +
         arrivalStatusHTML(trip) +
         (trip.server ? passengerPanelHTML(trip, b) : '') +
         (b.serverBookingId ? paymentBoxHTML(b, trip, 'passenger') : '') + rateHTML +
@@ -1565,8 +1996,18 @@ function renderMyTrips() {
             ? '<button type="button" class="btn btn-primary btn-small" data-msg-open="' + esc(b.serverBookingId) +
               '" data-msg-title="Messages — ' + esc(trip.driver) + '"><svg class="ic"><use href="#i-chat"/></svg> Messages</button>'
             : '') +
-          '<button type="button" class="btn btn-danger btn-small" data-cancel-booking="' + esc(b.id) + '">Annuler</button>' +
-        '</div></div>';
+          (group === 'a-venir' || group === 'en-cours'
+            ? '<button type="button" class="btn btn-danger btn-small" data-cancel-booking="' + esc(b.id) + '">Annuler</button>'
+            : '') +
+        '</div></div>' };
+    }).filter(Boolean);
+    box.innerHTML = BOOKING_GROUPS.map(function (g) {
+      const cards = bookingCards.filter(function (c) { return c.group === g.id; });
+      if (!cards.length) return '';
+      return '<div class="booking-group" data-booking-group="' + g.id + '">' +
+        '<div class="section-head booking-group-head"><h2>' + g.label +
+        ' <span class="booking-group-count">(' + cards.length + ')</span></h2></div>' +
+        cards.map(function (c) { return c.html; }).join('') + '</div>';
     }).join('');
   } else {
     if (!published.length) {
@@ -1626,6 +2067,16 @@ function openDetail(id) {
   document.body.style.overflow = 'hidden';
   refreshServer(); /* statut d'arrivée et places à jour */
 }
+/* Plaque partiellement masquée avant réservation : on garde le début
+   et la fin pour reconnaître le véhicule, sans exposer le numéro
+   complet à tous les visiteurs. */
+function maskPlate(plate) {
+  const clean = String(plate || '').trim();
+  if (!clean) return 'Non précisée';
+  const compact = clean.replace(/\s+/g, '');
+  if (compact.length <= 4) return compact.slice(0, 1) + '•••';
+  return compact.slice(0, 2) + '•••' + compact.slice(-2);
+}
 function renderDetail() {
   const trip = findTrip(currentDetailId);
   if (!trip) return;
@@ -1637,7 +2088,7 @@ function renderDetail() {
   const v = driverVerification(trip);
   let html = '<h2 id="detail-title">' + esc(trip.from) + ' → ' + esc(trip.to) + '</h2>' +
     '<p class="detail-route"><b>' + esc(prettyDate(trip.date)) + '</b> · départ à <b>' + esc(trip.time) + '</b></p>' +
-    verifyLineHTML(v) + insuranceLineHTML(trip) +
+    verifyLineHTML(v, trip) + insuranceLineHTML(trip) +
     '<div class="detail-driver">' + avatarHTML(trip.driver) +
       '<div class="driver-info"><div class="driver-name">' + esc(trip.driver) + '</div>' +
       '<div class="driver-sub">' + esc(vehicleLabel(trip)) + '</div></div>' +
@@ -1650,12 +2101,16 @@ function renderDetail() {
       '<div class="detail-cell"><div class="lbl">Places restantes</div><div class="val">' + left + ' / ' + trip.seats + '</div></div>' +
       '<div class="detail-cell"><div class="lbl">Rendez-vous</div><div class="val" style="font-size:.92rem">' + esc(trip.meeting || 'À convenir') + '</div></div>' +
       '<div class="detail-cell"><div class="lbl">Paiement</div><div class="val" style="font-size:.92rem">Espèces ou Orange Money</div></div>' +
-      '<div class="detail-cell wide"><div class="lbl">Plaque d\u2019immatriculation</div><div class="val plate-val">' + esc(v.plate || 'Non précisée') + '</div></div>' +
+      '<div class="detail-cell wide"><div class="lbl">Plaque d\u2019immatriculation</div><div class="val plate-val">' +
+        esc((booked || trip.mine) ? (v.plate || 'Non précisée') : maskPlate(v.plate)) + '</div>' +
+        ((booked || trip.mine) || !v.plate ? ''
+          : '<div class="plate-note">Partiellement masquée avant réservation ; vérifiez la plaque complète avec le conducteur au rendez-vous.</div>') +
+      '</div>' +
     '</div>' +
     '<div class="trip-meta" style="margin:0 0 16px">' + optionPills(trip) + '</div>' +
     '<div class="yaaden-map" id="detail-map"></div>' + estimateHTML(trip);
   if (trip.desc) html += '<p class="detail-desc">' + esc(trip.desc) + '</p>';
-  if (trip.rating_count) {
+  if (trip.rating_count && trip.rating_avg !== null && trip.rating_avg !== undefined) {
     html += '<div class="detail-rating"><svg class="ic"><use href="#i-star"/></svg><b>' +
       esc(String(trip.rating_avg).replace('.', ',')) + ' / 5</b> · ' + trip.rating_count +
       ' avis de passagers</div><div id="detail-reviews"></div>';
@@ -1683,7 +2138,9 @@ function renderDetail() {
   if (trip.mine) {
     html += '<div class="booked-ok"><svg class="ic"><use href="#i-car"/></svg>C\u2019est votre trajet publié.</div>';
   } else if (booked) {
-    html += '<div class="booked-ok"><svg class="ic"><use href="#i-check"/></svg>Vous avez réservé ' + booked.seats +
+    html += '<div class="booked-ok"><img class="panel-illustration" src="assets/reservation-confirmee.svg" ' +
+      'alt="Illustration : réservation confirmée" loading="lazy">' +
+      '<svg class="ic"><use href="#i-check"/></svg>Vous avez réservé ' + booked.seats +
       ' place' + (booked.seats > 1 ? 's' : '') + ' sur ce trajet.</div>' +
       arrivalStatusHTML(trip) +
       (trip.server ? passengerPanelHTML(trip, booked, 'detail') : '') +
@@ -1703,8 +2160,9 @@ function renderDetail() {
       '<span class="step-val" id="detail-seats-val">' + detailSeats + '</span>' +
       '<button type="button" class="step-btn" data-detail-step="1">+</button></div></div>' +
       '<div class="total-line"><span>Total à payer au conducteur</span><span>' + esc(fmtGNF(total)) + '</span></div></div>' +
-      '<div class="sheet-actions"><button type="button" class="btn btn-primary btn-big" id="detail-book">' +
-      '<svg class="ic"><use href="#i-check"/></svg> Confirmer la réservation</button>' +
+      '<div class="sheet-actions sticky-actions detail-reserve-sticky">' +
+      '<button type="button" class="btn btn-primary btn-big" id="detail-book">' +
+      '<svg class="ic"><use href="#i-check"/></svg> Réserver · Confirmer (' + esc(fmtGNF(total)) + ')</button>' +
       '<p class="form-note" style="margin:0"><svg class="ic"><use href="#i-money"/></svg> Aucun paiement en ligne : payez en espèces directement au conducteur — <b>Yaaden n’encaisse pas l’argent</b>. Vous déclarerez le paiement dans Mes trajets. En réservant, vous acceptez les <a href="cgu.html" target="_blank" rel="noopener">conditions d’utilisation</a> (annulation, responsabilités).</p></div>';
   }
   document.getElementById('detail-body').innerHTML = html;
@@ -1715,7 +2173,7 @@ function renderDetail() {
     const t = panelTrips[el.id];
     if (t) mountMap('map-' + el.id, tripMapPoints(t, liveData[t.serverId]));
   });
-  if (trip.rating_count && trip.driver_key) {
+  if (trip.rating_count && trip.rating_avg !== null && trip.rating_avg !== undefined && trip.driver_key) {
     apiFetch('/ratings?driver_key=' + encodeURIComponent(trip.driver_key))
       .then(function (res) {
         const box = document.getElementById('detail-reviews');
@@ -1948,7 +2406,7 @@ function scheduleGreeting() {
 }
 
 /* ---------- Navigation ---------- */
-function showScreen(name) {
+function showScreen(name, navKey) {
   if (name !== 'trips') {
     stopLivePolling('live-driver-');
     stopLivePolling('live-passenger-');
@@ -1958,7 +2416,13 @@ function showScreen(name) {
     }
   }
   document.querySelectorAll('.screen').forEach(function (s) { s.classList.remove('active'); });
-  document.querySelectorAll('.nav-btn').forEach(function (b) { b.classList.toggle('active', b.dataset.screen === name); });
+  /* Navigation 5 entrées : Accueil et Rechercher ciblent toutes deux
+     l'écran search (data-nav home/search) — une seule reste active. */
+  const targetNav = navKey || (name === 'search' ? 'home' : name);
+  document.querySelectorAll('.nav-btn').forEach(function (b) {
+    b.classList.toggle('active', b.dataset.screen === name &&
+      (!b.dataset.nav || b.dataset.nav === targetNav));
+  });
   document.getElementById('screen-' + name).classList.add('active');
   if (name === 'trips') renderMyTrips();
   if (name === 'trips' || name === 'publish') refreshServer(); /* données à jour */
@@ -2172,7 +2636,9 @@ function paymentBoxHTML(booking, trip, role) {
       esc(booking.serverBookingId) + '">Contester</button>';
   }
   return '<div class="payment-box" data-payment-box="' + esc(booking.serverBookingId) + '">' +
-    '<strong><svg class="ic"><use href="#i-money"/></svg> Paiement espèces</strong>' +
+    '<strong><img class="panel-illustration" src="assets/paiement-especes.svg" ' +
+    'alt="Illustration du paiement en espèces au conducteur" loading="lazy">' +
+    '<svg class="ic"><use href="#i-money"/></svg> Paiement espèces</strong>' +
     (price !== null && price !== undefined
       ? '<p class="live-note">' + esc(fmtGNF(price)) + ' par place × ' + seats +
         ' place' + (seats > 1 ? 's' : '') + ' = <b>' + esc(fmtGNF(total)) + ' à payer au conducteur</b></p>'
@@ -2232,6 +2698,39 @@ async function fetchNotifications() {
   return false;
 }
 
+/* Type de notification -> icône distincte. Le champ type du serveur
+   est utilisé s'il existe, sinon on déduit du titre/texte. */
+function notificationKind(n) {
+  const hay = norm((n.type || '') + ' ' + (n.title || '') + ' ' + (n.body || ''));
+  if (/annul|cancel/.test(hay)) return { id: 'annulation', icon: 'i-x' };
+  if (/paiement|paye|especes|payment/.test(hay)) return { id: 'paiement', icon: 'i-money' };
+  if (/message|ecrit|repondu/.test(hay)) return { id: 'message', icon: 'i-chat' };
+  if (/document|verifi|permis|assurance|expir/.test(hay)) {
+    return { id: 'document', icon: 'i-shield' };
+  }
+  if (/arriv|en route|approche|parti|demarre|termine/.test(hay)) {
+    return { id: 'trajet', icon: 'i-car' };
+  }
+  if (/reserv|place|booking|confirme/.test(hay)) {
+    return { id: 'reservation', icon: 'i-ticket' };
+  }
+  return { id: 'info', icon: 'i-bell' };
+}
+/* Temps relatif lisible (« il y a 1 h ») au lieu de l'horodatage brut. */
+function relativeTimeFR(iso) {
+  const t = new Date(iso).getTime();
+  if (!isFinite(t)) return '';
+  const diffMin = Math.round((Date.now() - t) / 60000);
+  if (diffMin < 1) return 'à l’instant';
+  if (diffMin < 60) return 'il y a ' + diffMin + ' min';
+  const h = Math.floor(diffMin / 60);
+  if (h < 24) return 'il y a ' + h + ' h';
+  const d = Math.floor(h / 24);
+  if (d === 1) return 'hier';
+  if (d < 7) return 'il y a ' + d + ' jours';
+  return new Date(iso).toLocaleDateString('fr-FR',
+    { day: 'numeric', month: 'short', year: 'numeric' });
+}
 function renderNotifications() {
   const box = document.getElementById('notif-list');
   if (!box) return;
@@ -2241,14 +2740,20 @@ function renderNotifications() {
     return;
   }
   box.innerHTML = serverNotifications.map(function (n) {
-    const when = n.created_at
+    const kind = notificationKind(n);
+    const when = n.created_at ? relativeTimeFR(n.created_at) : '';
+    const whenFull = n.created_at
       ? new Date(n.created_at).toLocaleString('fr-FR') : '';
-    return '<button type="button" class="notif-item' + (n.read_at ? '' : ' unread') +
+    return '<button type="button" class="notif-item notif-type-' + kind.id +
+      (n.read_at ? '' : ' unread') +
       '" data-notif-id="' + esc(n.id) + '">' +
+      '<span class="notif-icon" aria-hidden="true"><svg class="ic"><use href="#' +
+      kind.icon + '"/></svg></span>' +
       '<span class="notif-dot" aria-hidden="true"></span>' +
       '<span class="notif-text"><strong>' + esc(n.title) + '</strong>' +
       (n.body ? '<span>' + esc(n.body) + '</span>' : '') +
-      '<small>' + esc(when) + (n.read_at ? '' : ' · non lu') + '</small></span></button>';
+      '<small title="' + esc(whenFull) + '">' + esc(when) +
+      (n.read_at ? '' : ' · non lu') + '</small></span></button>';
   }).join('');
 }
 
@@ -2757,7 +3262,7 @@ function init() {
 
   /* Navigation basse */
   document.querySelectorAll('.nav-btn').forEach(function (b) {
-    b.addEventListener('click', function () { showScreen(b.dataset.screen); });
+    b.addEventListener('click', function () { showScreen(b.dataset.screen, b.dataset.nav); });
   });
 
   /* Recherche */
@@ -2773,10 +3278,14 @@ function init() {
     const f = document.getElementById('from'), t = document.getElementById('to');
     const v = f.value; f.value = t.value; t.value = v;
   });
-  document.getElementById('show-all-btn').addEventListener('click', showAll);
-  document.getElementById('geo-btn').addEventListener('click', toggleGeo);
-  document.getElementById('verified-only').addEventListener('change', function (e) {
+  const showAllBtn = document.getElementById('show-all-btn');
+  if (showAllBtn) showAllBtn.addEventListener('click', showAll);
+  const geoBtn = document.getElementById('geo-btn');
+  if (geoBtn) geoBtn.addEventListener('click', toggleGeo);
+  const verifiedCb = document.getElementById('verified-only');
+  if (verifiedCb) verifiedCb.addEventListener('change', function (e) {
     verifiedOnly = e.target.checked;
+    renderResultsFilters();
     refreshResults();
   });
   document.querySelectorAll('.step-btn[data-step]').forEach(function (b) {
@@ -2785,7 +3294,8 @@ function init() {
       document.getElementById('passengers-val').textContent = passengers;
     });
   });
-  document.getElementById('popular-chips').addEventListener('click', function (e) {
+  const popularChips = document.getElementById('popular-chips');
+  if (popularChips) popularChips.addEventListener('click', function (e) {
     const chip = e.target.closest('.chip');
     if (!chip) return;
     document.getElementById('from').value = chip.dataset.from;
@@ -3172,7 +3682,8 @@ function init() {
   });
 
   /* Appel aux conducteurs (bannière de l'accueil) */
-  document.getElementById('driver-cta-btn').addEventListener('click', function () { showScreen('publish'); });
+  const driverCta = document.getElementById('driver-cta-btn');
+  if (driverCta) driverCta.addEventListener('click', function () { showScreen('publish'); });
 
   /* Assistante Yaa */
   renderChatChips();
@@ -3202,6 +3713,7 @@ function init() {
     scheduleGreeting();
   }
 
+  initPhase14(); /* Phase 14 : corridors, filtres, publication progressive */
   initLot4(); /* Lot 4 : notifications, messagerie, favoris */
 
   /* Service worker (hors-ligne) */

@@ -2,14 +2,14 @@
 // Stockage : magasin Blob privé « yaaden-data », un fichier JSON par objet.
 // Le jeton vit dans BLOB_READ_WRITE_TOKEN (Vercel), jamais dans le code.
 import { list, get, put, del } from '@vercel/blob';
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, timingSafeEqual, randomBytes } from 'node:crypto';
 
 /* CORS : l'application Android (Capacitor) appelle ces API depuis une autre
    origine que yaaden.vercel.app, donc on autorise toutes les origines. */
 export function setCors(res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-admin-code');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-admin-code, x-device-id, x-device-secret');
 }
 
 export function send(res, status, obj) {
@@ -48,7 +48,7 @@ export function requireToken(res) {
    10 minutes depuis la même adresse, les essais sont refusés (429). */
 const adminFailures = new Map();
 
-function clientIp(req) {
+export function clientIp(req) {
   const fwd = req.headers && req.headers['x-forwarded-for'];
   if (typeof fwd === 'string' && fwd) return fwd.split(',')[0].trim();
   return (req.socket && req.socket.remoteAddress) || 'inconnu';
@@ -190,6 +190,89 @@ export async function listJson(prefix, t) {
   }
   out.sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
   return out;
+}
+
+/* ---------- Jeton secret d'appareil (Lot 1 sécurité) ----------
+   Chaque appareil (deviceId) est lié à un secret généré par le serveur,
+   conservé en localStorage sur le téléphone et stocké ici uniquement sous
+   forme d'empreinte SHA-256 (devices/<device_id>.json). Les actions
+   sensibles exigent l'en-tête « x-device-secret » : connaître le seul
+   identifiant d'un conducteur ou d'un passager ne suffit plus à agir à
+   sa place. Migration douce : au premier lancement de la v7.4, l'appareil
+   réclame son secret (POST /api/devices) et conserve son statut existant
+   (vérification comprise). Si un secret est déjà lié et que l'appareil ne
+   le possède pas, l'admin peut le réinitialiser (DELETE /api/devices). */
+export function hashSecret(secret) {
+  return createHash('sha256').update(String(secret)).digest('hex');
+}
+
+export function newSecret() {
+  return randomBytes(32).toString('hex');
+}
+
+/* Vérifie le secret présenté pour un appareil. Renvoie true/false. */
+export async function deviceSecretOk(deviceId, secret, t) {
+  if (!validId(deviceId) || typeof secret !== 'string' || secret.length < 32) return false;
+  const rec = await getJson('devices/' + deviceId + '.json', t);
+  if (!rec || !rec.secret_hash) return false;
+  const a = createHash('sha256').update(secret).digest();
+  const b = Buffer.from(rec.secret_hash, 'hex');
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+/* Identifiant + secret présentés dans les en-têtes (lectures authentifiées). */
+export function deviceHeaders(req) {
+  const id = req.headers && req.headers['x-device-id'];
+  const secret = req.headers && req.headers['x-device-secret'];
+  return {
+    id: typeof id === 'string' ? id : '',
+    secret: typeof secret === 'string' ? secret : '',
+  };
+}
+
+/* Exige le secret de l'appareil indiqué ; répond 401 et renvoie false sinon. */
+export async function requireDevice(req, res, deviceId, t) {
+  const { secret } = deviceHeaders(req);
+  if (await deviceSecretOk(deviceId, secret, t)) return true;
+  send(res, 401, { ok: false, error: 'Session d’appareil invalide. Rouvrez l’application puis réessayez.', code: 'bad_device_secret' });
+  return false;
+}
+
+/* ---------- Limitation de débit (en mémoire d'instance) ----------
+   Frein anti-abus sur les écritures : fenêtre glissante par clé
+   (appareil ou IP). Limite honnête : la mémoire est propre à chaque
+   instance serverless et se réinitialise à froid ; c'est un frein contre
+   les scripts simples, pas une garantie. La vraie protection viendra
+   avec les comptes + base de données (Lot 2). */
+const rateBuckets = new Map();
+
+export function rateLimited(key, max, windowMs) {
+  const now = Date.now();
+  let arr = rateBuckets.get(key) || [];
+  arr = arr.filter((ts) => now - ts < windowMs);
+  if (arr.length >= max) {
+    rateBuckets.set(key, arr);
+    return true;
+  }
+  arr.push(now);
+  rateBuckets.set(key, arr);
+  if (rateBuckets.size > 5000) rateBuckets.clear();
+  return false;
+}
+
+/* ---------- Journal minimal des décisions admin ----------
+   Une entrée par décision sensible (audit/<horodatage>-<id>.json).
+   Jamais exposé publiquement ; lecture via le magasin uniquement. */
+export async function logAdmin(action, details, t) {
+  try {
+    const id = Date.now().toString(36) + '-' + randomBytes(4).toString('hex');
+    await putJson('audit/' + id + '.json', {
+      id,
+      at: new Date().toISOString(),
+      action,
+      details: details || {},
+    }, t);
+  } catch (e) { /* le journal ne doit jamais bloquer l'action admin */ }
 }
 
 export function todayISO() {

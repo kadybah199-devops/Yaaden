@@ -7,7 +7,8 @@
 // DELETE /api/verifications?driver_id=<id> (code admin) : supprimer une demande.
 import { send, handleOptions, requireToken, requireAdmin, clean, readBody,
   rejectOversized, validPhone, validPlate, validId,
-  getJson, putJson, delBlob, listJson } from './_lib.js';
+  getJson, putJson, delBlob, listJson,
+  requireDevice, rateLimited, clientIp, logAdmin } from './_lib.js';
 
 const MAX = { driver_id: 60, name: 80, phone: 30, plate: 20, note: 300 };
 
@@ -67,6 +68,7 @@ export default async function handler(req, res) {
       v.decided_at = new Date().toISOString();
       try {
         await putJson('verifications/' + driverId + '.json', v, t);
+        await logAdmin('verification_decided', { driver_id: driverId, decision }, t);
         return send(res, 200, { ok: true, status: decision });
       } catch (e) {
         console.error('verifications: décision impossible', e);
@@ -82,14 +84,33 @@ export default async function handler(req, res) {
     if (!validId(driverId) || !driverName || !validPhone(driverPhone) || !validPlate(plate)) {
       return send(res, 400, { ok: false, error: 'Champs obligatoires manquants ou invalides.' });
     }
+    if (!(await requireDevice(req, res, driverId, t))) return;
+    if (rateLimited('verif:' + driverId, 10, 60 * 60 * 1000) ||
+        rateLimited('verif-ip:' + clientIp(req), 30, 60 * 60 * 1000)) {
+      return send(res, 429, { ok: false, error: 'Trop de demandes. Réessayez plus tard.' });
+    }
     try {
       const existing = await getJson('verifications/' + driverId + '.json', t);
       if (existing && existing.status === 'verified') {
+        const norm = (x) => String(x || '').trim().toUpperCase().replace(/\s+/g, ' ');
+        const changed = norm(existing.plate) !== norm(plate) ||
+          norm(existing.driver_name) !== norm(driverName) ||
+          norm(existing.driver_phone) !== norm(driverPhone);
+        if (!changed) {
+          return send(res, 200, { ok: true, status: 'verified' });
+        }
+        /* Re-revue obligatoire : un changement de plaque (ou d'identité)
+           après vérification repasse en attente et bloque la publication
+           jusqu'à nouvelle validation admin. */
         existing.driver_name = driverName;
         existing.driver_phone = driverPhone;
         existing.plate = plate;
+        existing.status = 'pending';
+        existing.submitted_at = new Date().toISOString();
+        existing.decided_at = null;
+        existing.note = 'Changement après vérification — re-revue requise.';
         await putJson('verifications/' + driverId + '.json', existing, t);
-        return send(res, 200, { ok: true, status: 'verified' });
+        return send(res, 200, { ok: true, status: 'pending', code: 're_review' });
       }
       const v = {
         driver_id: driverId,
@@ -118,6 +139,7 @@ export default async function handler(req, res) {
     }
     try {
       await delBlob('verifications/' + driverId + '.json', t);
+      await logAdmin('verification_deleted', { driver_id: driverId }, t);
       return send(res, 200, { ok: true });
     } catch (e) {
       console.error('verifications: suppression impossible', e);

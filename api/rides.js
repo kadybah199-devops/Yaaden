@@ -1,24 +1,32 @@
 // Yaaden — trajets partagés.
-// GET /api/rides : trajets actifs à venir (filtres : id, driver_id, scope, from, to).
-// POST /api/rides : publier un trajet (conducteur vérifié uniquement).
-// DELETE /api/rides?id=<id> : le conducteur annule son trajet (driver_id dans
-//   le corps) ; avec le code admin, suppression définitive.
+// GET /api/rides : trajets actifs à venir (filtres : id, driver_id, scope,
+//   from, to). La vue publique n'expose ni driver_id ni le téléphone du
+//   conducteur ; le téléphone n'apparaît que pour le conducteur lui-même,
+//   l'admin, ou un passager ayant une réservation confirmée sur le trajet
+//   (appareil authentifié par son jeton secret, en-têtes x-device-*).
+// POST /api/rides : publier un trajet (conducteur vérifié + jeton secret).
+// DELETE /api/rides?id=<id> : le conducteur annule son trajet (jeton secret,
+//   idempotent) ; avec le code admin, suppression définitive.
 import { send, handleOptions, requireToken, adminOk, clean, newId, readBody,
   rejectOversized, validPhone, validId,
-  getJson, putJson, delBlob, listJson, todayISO } from './_lib.js';
+  getJson, putJson, delBlob, listJson, todayISO,
+  deviceHeaders, deviceSecretOk, requireDevice, rateLimited, clientIp,
+  logAdmin } from './_lib.js';
 
 const SCOPES = ['ville', 'inter'];
 const MAX = { driver_id: 60, name: 80, phone: 30, plate: 20, place: 40,
   date: 10, time: 5, car: 80, meeting: 120, desc: 500 };
 
-function publicRide(r, verifiedMap) {
+/* Vue d'un trajet. Par défaut publique : sans driver_id ni téléphone.
+   opts.phone : inclure le téléphone (conducteur, admin, passager réservé).
+   opts.mine : marquer le trajet comme appartenant à l'appareil authentifié. */
+function publicRide(r, verifiedMap, opts) {
+  const o = opts || {};
   const v = verifiedMap[r.driver_id];
-  return {
+  const out = {
     id: r.id,
     created_at: r.created_at,
-    driver_id: r.driver_id,
     driver: r.driver,
-    phone: r.phone,
     plate: r.plate || '',
     verified: v ? v.status === 'verified' : false,
     type: r.type,
@@ -36,7 +44,26 @@ function publicRide(r, verifiedMap) {
     status: r.status,
     trip_status: r.trip_status || 'idle',
     trip_status_at: r.trip_status_at || null,
+    mine: !!o.mine,
   };
+  if (o.phone) out.phone = r.phone;
+  return out;
+}
+
+/* Appareil authentifié de la requête (ou null). */
+async function authedDevice(req, t) {
+  const { id, secret } = deviceHeaders(req);
+  if (!id || !secret) return null;
+  return (await deviceSecretOk(id, secret, t)) ? id : null;
+}
+
+/* Trajets sur lesquels cet appareil a une réservation confirmée. */
+async function bookedRideIds(deviceId, t) {
+  if (!deviceId) return new Set();
+  const all = await listJson('bookings/', t);
+  return new Set(all
+    .filter((b) => b.passenger_id === deviceId && b.status === 'confirmed')
+    .map((b) => b.ride_id));
 }
 
 export default async function handler(req, res) {
@@ -54,21 +81,30 @@ export default async function handler(req, res) {
     const from = clean(q.from, MAX.place);
     const to = clean(q.to, MAX.place);
     try {
+      const adminAll = q.all === '1' && adminOk(req);
+      const me = adminAll ? null : await authedDevice(req, t);
+      // « Mes trajets » exige le jeton secret du conducteur.
+      if (driverId && !adminAll && me !== driverId) {
+        return send(res, 401, { ok: false, error: 'Session d’appareil invalide. Rouvrez l’application puis réessayez.', code: 'bad_device_secret' });
+      }
       const verifications = await listJson('verifications/', t);
       const verifiedMap = {};
       verifications.forEach((v) => { verifiedMap[v.driver_id] = v; });
+      const booked = await bookedRideIds(me, t);
+      const view = (r) => publicRide(r, verifiedMap, {
+        mine: !!me && r.driver_id === me,
+        phone: adminAll || (!!me && (r.driver_id === me || booked.has(r.id))),
+      });
       if (id) {
         if (!/^[A-Za-z0-9-]+$/.test(id)) {
           return send(res, 400, { ok: false, error: 'Identifiant invalide.' });
         }
         const r = await getJson('rides/' + id + '.json', t);
         if (!r) return send(res, 404, { ok: false, error: 'Trajet introuvable.' });
-        return send(res, 200, { ok: true, ride: publicRide(r, verifiedMap) });
+        return send(res, 200, { ok: true, ride: view(r) });
       }
       const all = await listJson('rides/', t);
       const today = todayISO();
-      // Vue admin (?all=1 + code) : tous les trajets, y compris annulés et passés.
-      const adminAll = q.all === '1' && adminOk(req);
       const rides = all
         .filter((r) => {
           if (driverId) return r.driver_id === driverId;
@@ -80,7 +116,7 @@ export default async function handler(req, res) {
         })
         .filter((r) => (!scope || r.type === scope) && (!from || r.from === from) && (!to || r.to === to))
         .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time))
-        .map((r) => publicRide(r, verifiedMap));
+        .map(view);
       return send(res, 200, { ok: true, rides });
     } catch (e) {
       console.error('rides: lecture impossible', e);
@@ -109,6 +145,11 @@ export default async function handler(req, res) {
 
     if (!validId(driverId) || !driver || !validPhone(phone) || !SCOPES.includes(type) || !from || !to || from === to) {
       return send(res, 400, { ok: false, error: 'Champs obligatoires manquants ou invalides.' });
+    }
+    if (!(await requireDevice(req, res, driverId, t))) return;
+    if (rateLimited('publish:' + driverId, 20, 60 * 60 * 1000) ||
+        rateLimited('publish-ip:' + clientIp(req), 60, 60 * 60 * 1000)) {
+      return send(res, 429, { ok: false, error: 'Trop de publications. Réessayez plus tard.' });
     }
     const dateParts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
     const realDate = dateParts && (() => {
@@ -151,6 +192,7 @@ export default async function handler(req, res) {
       price,
       seats,
       seats_left: seats,
+      version: 1,
       options,
       meeting,
       desc,
@@ -163,7 +205,7 @@ export default async function handler(req, res) {
       await putJson('rides/' + id + '.json', ride, t);
       const verifiedMap = {};
       verifiedMap[driverId] = verif;
-      return send(res, 200, { ok: true, ride: publicRide(ride, verifiedMap) });
+      return send(res, 200, { ok: true, ride: publicRide(ride, verifiedMap, { mine: true, phone: true }) });
     } catch (e) {
       console.error('rides: publication impossible', e);
       return send(res, 500, { ok: false, error: 'Publication impossible pour le moment.' });
@@ -186,6 +228,7 @@ export default async function handler(req, res) {
         for (const bk of bookings.filter((x) => x.ride_id === id)) {
           await delBlob(bk._pathname, t).catch(() => {});
         }
+        await logAdmin('ride_deleted', { ride_id: id, driver_id: ride.driver_id }, t);
         return send(res, 200, { ok: true });
       } catch (e) {
         console.error('rides: suppression impossible', e);
@@ -197,7 +240,12 @@ export default async function handler(req, res) {
     if (!driverId || driverId !== ride.driver_id) {
       return send(res, 403, { ok: false, error: 'Seul le conducteur peut annuler ce trajet.' });
     }
+    if (!(await requireDevice(req, res, driverId, t))) return;
+    if (ride.status === 'cancelled') {
+      return send(res, 200, { ok: true, already: true });
+    }
     ride.status = 'cancelled';
+    ride.version = (ride.version || 1) + 1;
     try {
       await putJson('rides/' + id + '.json', ride, t);
       return send(res, 200, { ok: true });

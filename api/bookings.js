@@ -1,25 +1,47 @@
 // Yaaden — réservations partagées.
-// GET /api/bookings?passenger_id=<id> : réservations d'un passager.
-// GET /api/bookings?ride_id=<id>&driver_id=<id> : réservations d'un trajet (conducteur).
-// POST /api/bookings : réserver des places (décrémente les places restantes).
-// DELETE /api/bookings?id=<id> : annuler (passager ou code admin, places rendues).
+// GET /api/bookings?passenger_id=<id> : réservations d'un passager (jeton secret).
+// GET /api/bookings?ride_id=<id>&driver_id=<id> : réservations d'un trajet
+//   (conducteur authentifié par jeton secret, ou code admin).
+// POST /api/bookings : réserver des places (jeton secret, anti-doublon,
+//   limitation de débit, places recalculées depuis les réservations).
+// DELETE /api/bookings?id=<id> : annuler (passager authentifié ou admin,
+//   idempotent : les places ne sont rendues qu'une fois).
 import { send, handleOptions, requireToken, adminOk, clean, newId, readBody,
   rejectOversized, validPhone,
-  getJson, putJson, delBlob, listJson, todayISO } from './_lib.js';
+  getJson, putJson, listJson, todayISO,
+  requireDevice, rateLimited, clientIp, logAdmin } from './_lib.js';
 
 const MAX = { id: 60, name: 80, phone: 30 };
+const MAX_ACTIVE_BOOKINGS = 10;
 
 function publicBooking(b) {
   return {
     id: b.id,
     created_at: b.created_at,
     ride_id: b.ride_id,
-    passenger_id: b.passenger_id,
     passenger_name: b.passenger_name,
     passenger_phone: b.passenger_phone,
     seats: b.seats,
     status: b.status,
   };
+}
+
+/* Places confirmées sur un trajet, recalculées depuis les réservations.
+   C'est la source de vérité : seats_left du trajet en est déduit, ce qui
+   rend les annulations idempotentes et corrige toute dérive. */
+async function confirmedSeats(rideId, t) {
+  const all = await listJson('bookings/', t);
+  return all
+    .filter((b) => b.ride_id === rideId && b.status === 'confirmed')
+    .reduce((sum, b) => sum + (b.seats || 0), 0);
+}
+
+async function syncSeatsLeft(ride, t) {
+  const taken = await confirmedSeats(ride.id, t);
+  ride.seats_left = Math.max(0, ride.seats - taken);
+  ride.version = (ride.version || 1) + 1;
+  await putJson('rides/' + ride.id + '.json', ride, t);
+  return ride.seats_left;
 }
 
 export default async function handler(req, res) {
@@ -34,16 +56,17 @@ export default async function handler(req, res) {
     const rideId = typeof q.ride_id === 'string' ? q.ride_id : '';
     const driverId = clean(q.driver_id, MAX.id);
     try {
-      const all = await listJson('bookings/', t);
       if (rideId) {
         if (!/^[A-Za-z0-9-]+$/.test(rideId) || !driverId) {
           return send(res, 400, { ok: false, error: 'Paramètres invalides.' });
         }
         const ride = await getJson('rides/' + rideId + '.json', t);
         if (!ride) return send(res, 404, { ok: false, error: 'Trajet introuvable.' });
-        if (ride.driver_id !== driverId && !adminOk(req)) {
+        if (ride.driver_id !== driverId) {
           return send(res, 403, { ok: false, error: 'Seul le conducteur voit ces réservations.' });
         }
+        if (!adminOk(req) && !(await requireDevice(req, res, driverId, t))) return;
+        const all = await listJson('bookings/', t);
         const list = all.filter((b) => b.ride_id === rideId && b.status === 'confirmed')
           .map(publicBooking);
         return send(res, 200, { ok: true, bookings: list });
@@ -51,6 +74,8 @@ export default async function handler(req, res) {
       if (!passengerId) {
         return send(res, 400, { ok: false, error: 'Indiquez passenger_id ou ride_id.' });
       }
+      if (!adminOk(req) && !(await requireDevice(req, res, passengerId, t))) return;
+      const all = await listJson('bookings/', t);
       const list = all.filter((b) => b.passenger_id === passengerId && b.status === 'confirmed')
         .map(publicBooking);
       return send(res, 200, { ok: true, bookings: list });
@@ -73,16 +98,31 @@ export default async function handler(req, res) {
     if (!Number.isInteger(seats) || seats < 1 || seats > 8) {
       return send(res, 400, { ok: false, error: 'Nombre de places invalide (1 à 8).' });
     }
+    if (!(await requireDevice(req, res, passengerId, t))) return;
+    if (rateLimited('book:' + passengerId, 10, 60 * 60 * 1000) ||
+        rateLimited('book-ip:' + clientIp(req), 30, 60 * 60 * 1000)) {
+      return send(res, 429, { ok: false, error: 'Trop de réservations. Réessayez plus tard.' });
+    }
     const ride = await getJson('rides/' + rideId + '.json', t);
     if (!ride) return send(res, 404, { ok: false, error: 'Trajet introuvable.' });
     if (ride.status !== 'active' || ride.date < todayISO()) {
-      return send(res, 400, { ok: false, error: 'Ce trajet n\u2019est plus disponible.' });
+      return send(res, 400, { ok: false, error: 'Ce trajet n’est plus disponible.' });
     }
     if (ride.driver_id === passengerId) {
       return send(res, 400, { ok: false, error: 'Vous ne pouvez pas réserver votre propre trajet.' });
     }
-    const left = ride.seats_left ?? ride.seats;
-    if (left < seats) {
+    const all = await listJson('bookings/', t);
+    const mine = all.filter((x) => x.passenger_id === passengerId && x.status === 'confirmed');
+    if (mine.some((x) => x.ride_id === rideId)) {
+      return send(res, 409, { ok: false, error: 'Vous avez déjà une réservation sur ce trajet.', code: 'duplicate_booking' });
+    }
+    if (mine.length >= MAX_ACTIVE_BOOKINGS) {
+      return send(res, 429, { ok: false, error: 'Trop de réservations actives. Annulez-en une avant de réserver à nouveau.' });
+    }
+    const takenBefore = all
+      .filter((x) => x.ride_id === rideId && x.status === 'confirmed')
+      .reduce((sum, x) => sum + (x.seats || 0), 0);
+    if (ride.seats - takenBefore < seats) {
       return send(res, 400, { ok: false, error: 'Plus assez de places sur ce trajet.' });
     }
     const id = newId();
@@ -97,13 +137,27 @@ export default async function handler(req, res) {
       status: 'confirmed',
     };
     try {
-      // Note : lecture-modification-écriture sans verrou ; à ce volume
-      // (quelques réservations par jour), le risque de surréservation
-      // simultanée est négligeable.
-      ride.seats_left = left - seats;
-      await putJson('rides/' + rideId + '.json', ride, t);
       await putJson('bookings/' + id + '.json', booking, t);
-      return send(res, 200, { ok: true, booking: publicBooking(booking), seats_left: ride.seats_left });
+      /* Contrôle après écriture : si des réservations simultanées ont
+         dépassé la capacité, on annule la nôtre plutôt que de survendre.
+         Limite honnête : sans transaction (Blob), une fenêtre de course
+         très étroite subsiste ; la garantie complète viendra avec la
+         vraie base de données (Lot 2). */
+      const takenAfter = await confirmedSeats(rideId, t);
+      if (takenAfter > ride.seats) {
+        booking.status = 'cancelled';
+        booking.cancelled_reason = 'capacity_exceeded';
+        await putJson('bookings/' + id + '.json', booking, t);
+        await syncSeatsLeft(ride, t);
+        return send(res, 409, { ok: false, error: 'Ces places viennent d’être prises. Choisissez un autre trajet.', code: 'seats_taken' });
+      }
+      const seatsLeft = await syncSeatsLeft(ride, t);
+      return send(res, 200, {
+        ok: true,
+        booking: publicBooking(booking),
+        seats_left: seatsLeft,
+        driver_phone: ride.phone,
+      });
     } catch (e) {
       console.error('bookings: réservation impossible', e);
       return send(res, 500, { ok: false, error: 'Réservation impossible pour le moment.' });
@@ -120,17 +174,24 @@ export default async function handler(req, res) {
     if (!booking) return send(res, 404, { ok: false, error: 'Réservation introuvable.' });
     const b = readBody(req);
     const passengerId = clean(b.passenger_id, MAX.id);
-    if (!adminOk(req) && (!passengerId || passengerId !== booking.passenger_id)) {
-      return send(res, 403, { ok: false, error: 'Seul le passager peut annuler cette réservation.' });
+    const isAdmin = adminOk(req);
+    if (!isAdmin) {
+      if (!passengerId || passengerId !== booking.passenger_id) {
+        return send(res, 403, { ok: false, error: 'Seul le passager peut annuler cette réservation.' });
+      }
+      if (!(await requireDevice(req, res, passengerId, t))) return;
+    }
+    if (booking.status === 'cancelled') {
+      return send(res, 200, { ok: true, already: true });
     }
     try {
       booking.status = 'cancelled';
       await putJson('bookings/' + id + '.json', booking, t);
       const ride = await getJson('rides/' + booking.ride_id + '.json', t);
       if (ride && ride.status === 'active') {
-        ride.seats_left = Math.min(ride.seats, (ride.seats_left ?? ride.seats) + booking.seats);
-        await putJson('rides/' + booking.ride_id + '.json', ride, t);
+        await syncSeatsLeft(ride, t);
       }
+      if (isAdmin) await logAdmin('booking_cancelled', { booking_id: id, ride_id: booking.ride_id }, t);
       return send(res, 200, { ok: true });
     } catch (e) {
       console.error('bookings: annulation impossible', e);

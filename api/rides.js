@@ -11,7 +11,9 @@ import { send, handleOptions, requireToken, adminOk, clean, newId, readBody,
   rejectOversized, validPhone, validId,
   getJson, putJson, delBlob, listJson, todayISO,
   deviceHeaders, deviceSecretOk, requireDevice, rateLimited, clientIp,
-  logAdmin } from './_lib.js';
+  logAdmin, driverKey, documentExpiryInfo, ratingsByDriver,
+  blockedDriverKeys, accountIdForDevice, verificationForDevice } from './_lib.js';
+import { vehicleSummary } from './verifications.js';
 
 const SCOPES = ['ville', 'inter'];
 const MAX = { driver_id: 60, name: 80, phone: 30, plate: 20, place: 40,
@@ -23,10 +25,15 @@ const MAX = { driver_id: 60, name: 80, phone: 30, plate: 20, place: 40,
 function publicRide(r, verifiedMap, opts) {
   const o = opts || {};
   const v = verifiedMap[r.driver_id];
+  const rating = (o.ratings && o.ratings[r.driver_id]) || null;
   const out = {
     id: r.id,
     created_at: r.created_at,
     driver: r.driver,
+    driver_key: driverKey(r.driver_id),
+    rating_avg: rating ? rating.avg : null,
+    rating_count: rating ? rating.count : 0,
+    vehicle: vehicleSummary(v),
     plate: r.plate || '',
     verified: v ? v.status === 'verified' : false,
     type: r.type,
@@ -91,9 +98,13 @@ export default async function handler(req, res) {
       const verifiedMap = {};
       verifications.forEach((v) => { verifiedMap[v.driver_id] = v; });
       const booked = await bookedRideIds(me, t);
+      const ratings = await ratingsByDriver(t);
+      const blocked = me ? await blockedDriverKeys(me, t) : [];
+      const myAccount = me ? await accountIdForDevice(me, t) : null;
       const view = (r) => publicRide(r, verifiedMap, {
-        mine: !!me && r.driver_id === me,
+        mine: !!me && (r.driver_id === me || (myAccount && r.account_id === myAccount)),
         phone: adminAll || (!!me && (r.driver_id === me || booked.has(r.id))),
+        ratings,
       });
       if (id) {
         if (!/^[A-Za-z0-9-]+$/.test(id)) {
@@ -101,17 +112,28 @@ export default async function handler(req, res) {
         }
         const r = await getJson('rides/' + id + '.json', t);
         if (!r) return send(res, 404, { ok: false, error: 'Trajet introuvable.' });
+        if (!adminAll && me && r.driver_id !== me && !booked.has(r.id) &&
+            blocked.includes(driverKey(r.driver_id))) {
+          return send(res, 404, { ok: false, error: 'Trajet introuvable.' });
+        }
         return send(res, 200, { ok: true, ride: view(r) });
       }
       const all = await listJson('rides/', t);
       const today = todayISO();
       const rides = all
         .filter((r) => {
-          if (driverId) return r.driver_id === driverId;
+          if (driverId) {
+            /* Mes trajets, y compris publiés depuis un autre appareil
+               lié au même compte. */
+            return r.driver_id === driverId ||
+              (!!myAccount && r.account_id && r.account_id === myAccount);
+          }
           if (adminAll) return true;
           if (r.status !== 'active') return false;
           if (r.date < today) return false;
           if ((r.seats_left ?? r.seats) <= 0) return false;
+          /* Conducteurs bloqués par cet appareil : trajets masqués. */
+          if (blocked.includes(driverKey(r.driver_id))) return false;
           return true;
         })
         .filter((r) => (!scope || r.type === scope) && (!from || r.from === from) && (!to || r.to === to))
@@ -171,9 +193,22 @@ export default async function handler(req, res) {
     }
 
     // Porte de confiance : pas de publication sans identité vérifiée.
-    const verif = await getJson('verifications/' + driverId + '.json', t);
+    const verif = await verificationForDevice(driverId, t);
     if (!verif || verif.status !== 'verified') {
       return send(res, 403, { ok: false, error: 'Vérification requise : faites vérifier votre identité avant de publier.', code: 'not_verified' });
+    }
+    /* Document requis expiré (permis, carte grise, assurance) :
+       publication bloquée jusqu'à renouvellement + re-revue. */
+    const expiry = documentExpiryInfo(verif);
+    if (expiry.expired.length) {
+      const labels = { license: 'permis de conduire', registration: 'carte grise', insurance: 'assurance' };
+      return send(res, 403, {
+        ok: false,
+        error: 'Document expiré : ' + expiry.expired.map((d) => labels[d] || d).join(', ') +
+          '. Renouvelez-le puis mettez à jour votre vérification (Profil) avant de publier.',
+        code: 'document_expired',
+        documents_expired: expiry.expired,
+      });
     }
 
     const id = newId();
@@ -181,6 +216,7 @@ export default async function handler(req, res) {
       id,
       created_at: new Date().toISOString(),
       driver_id: driverId,
+      account_id: verif.account_id || (await accountIdForDevice(driverId, t)) || null,
       driver,
       phone,
       plate: verif.plate || '',
@@ -205,7 +241,8 @@ export default async function handler(req, res) {
       await putJson('rides/' + id + '.json', ride, t);
       const verifiedMap = {};
       verifiedMap[driverId] = verif;
-      return send(res, 200, { ok: true, ride: publicRide(ride, verifiedMap, { mine: true, phone: true }) });
+      if (verif.driver_id) verifiedMap[verif.driver_id] = verif;
+      return send(res, 200, { ok: true, ride: publicRide(ride, verifiedMap, { mine: true, phone: true, ratings: await ratingsByDriver(t) }) });
     } catch (e) {
       console.error('rides: publication impossible', e);
       return send(res, 500, { ok: false, error: 'Publication impossible pour le moment.' });
@@ -237,10 +274,15 @@ export default async function handler(req, res) {
     }
     const b = readBody(req);
     const driverId = clean(b.driver_id, MAX.driver_id);
-    if (!driverId || driverId !== ride.driver_id) {
+    if (!driverId) {
       return send(res, 403, { ok: false, error: 'Seul le conducteur peut annuler ce trajet.' });
     }
     if (!(await requireDevice(req, res, driverId, t))) return;
+    const myAccount = await accountIdForDevice(driverId, t);
+    if (driverId !== ride.driver_id &&
+        !(myAccount && ride.account_id && ride.account_id === myAccount)) {
+      return send(res, 403, { ok: false, error: 'Seul le conducteur peut annuler ce trajet.' });
+    }
     if (ride.status === 'cancelled') {
       return send(res, 200, { ok: true, already: true });
     }

@@ -2,14 +2,14 @@
 // Stockage : magasin Blob privé « yaaden-data », un fichier JSON par objet.
 // Le jeton vit dans BLOB_READ_WRITE_TOKEN (Vercel), jamais dans le code.
 import { list, get, put, del } from '@vercel/blob';
-import { createHash, timingSafeEqual, randomBytes } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual, randomBytes, randomInt } from 'node:crypto';
 
 /* CORS : l'application Android (Capacitor) appelle ces API depuis une autre
    origine que yaaden.vercel.app, donc on autorise toutes les origines. */
 export function setCors(res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-admin-code, x-device-id, x-device-secret');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-admin-code, x-device-id, x-device-secret, x-session-token');
 }
 
 export function send(res, status, obj) {
@@ -279,4 +279,149 @@ export function todayISO() {
   const d = new Date();
   const p = (n) => String(n).padStart(2, '0');
   return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+}
+
+/* ---------- Lot 2 : comptes, sessions, documents, notes, blocages ---------- */
+
+/* Normalise un téléphone en format international +<chiffres>.
+   Guinée par défaut : 620 12 34 56 / 0620123456 / 224620123456 → +224620123456.
+   Renvoie null si le numéro est implausible. */
+export function normalizePhone(value) {
+  if (typeof value !== 'string') return null;
+  let v = value.replace(/[\s.\-()]/g, '');
+  if (v.startsWith('00')) v = '+' + v.slice(2);
+  if (!v.startsWith('+')) {
+    if (/^224\d{9}$/.test(v)) v = '+' + v;
+    else if (/^0\d{9}$/.test(v)) v = '+224' + v.slice(1);
+    else if (/^\d{9}$/.test(v)) v = '+224' + v;
+    else return null;
+  }
+  return /^\+\d{8,15}$/.test(v) ? v : null;
+}
+
+/* Empreinte d'un téléphone normalisé : sert de nom de fichier sans
+   exposer le numéro en clair dans les chemins du magasin. */
+export function phoneHash(normalizedPhone) {
+  return createHash('sha256').update(String(normalizedPhone)).digest('hex');
+}
+
+/* Clé publique stable d'un conducteur (blocage, avis) : HMAC tronqué de
+   driver_id, non réversible, ne révèle pas l'identifiant d'appareil.
+   Poser DRIVER_KEY_SECRET en production pour un secret propre. */
+export function driverKey(driverId) {
+  const secret = process.env.DRIVER_KEY_SECRET || 'yaaden-driver-key-v1';
+  return createHmac('sha256', secret).update(String(driverId)).digest('hex').slice(0, 32);
+}
+
+export function newOtpCode() {
+  return String(randomInt(0, 1000000)).padStart(6, '0');
+}
+
+/* Date ISO réelle AAAA-MM-JJ (ou null). */
+export function validDateISO(value) {
+  if (typeof value !== 'string') return false;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!m) return false;
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  return d.getUTCFullYear() === +m[1] && d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3];
+}
+
+/* Documents conducteur suivis pour expiration (Lot 2). */
+export const DOC_EXPIRY_FIELDS = {
+  license: 'license_expiry',
+  registration: 'registration_expiry',
+  insurance: 'insurance_expiry',
+};
+
+/* État d'expiration des documents d'une vérification :
+   { expired: ['insurance', ...], expiring_soon: [{document, expiry, days}] }.
+   Un document sans date renseignée n'est ni expiré ni en alerte
+   (rétrocompatibilité avec les anciens dossiers). */
+export function documentExpiryInfo(verif) {
+  const expired = [];
+  const soon = [];
+  if (!verif) return { expired, expiring_soon: soon };
+  const today = todayISO();
+  const in30 = new Date(today + 'T12:00:00Z');
+  in30.setUTCDate(in30.getUTCDate() + 30);
+  const limit = in30.toISOString().slice(0, 10);
+  for (const [doc, field] of Object.entries(DOC_EXPIRY_FIELDS)) {
+    const expiry = verif[field];
+    if (!validDateISO(expiry)) continue;
+    if (expiry < today) expired.push(doc);
+    else if (expiry <= limit) {
+      const days = Math.round((new Date(expiry + 'T12:00:00Z') - new Date(today + 'T12:00:00Z')) / 86400000);
+      soon.push({ document: doc, expiry, days });
+    }
+  }
+  return { expired, expiring_soon: soon };
+}
+
+/* Session de compte : jeton aléatoire renvoyé une fois au client,
+   seule son empreinte est stockée (sessions/<empreinte>.json). */
+export function sessionTokenFromReq(req) {
+  const tok = req.headers && req.headers['x-session-token'];
+  return typeof tok === 'string' && tok.length >= 32 ? tok : '';
+}
+
+export async function accountFromSession(req, t) {
+  const tok = sessionTokenFromReq(req);
+  if (!tok) return null;
+  const sess = await getJson('sessions/' + hashSecret(tok) + '.json', t);
+  if (!sess || !sess.account_id) return null;
+  if (sess.expires_at && sess.expires_at < new Date().toISOString()) return null;
+  const account = await getJson('accounts/' + sess.account_id + '.json', t);
+  return account && account.id ? account : null;
+}
+
+/* Compte lié à un appareil (devices/<id>.json → account_id), ou null. */
+export async function accountIdForDevice(deviceId, t) {
+  if (!validId(deviceId)) return null;
+  const rec = await getJson('devices/' + deviceId + '.json', t);
+  return rec && rec.account_id ? rec.account_id : null;
+}
+
+/* Lie un appareil à un compte sans toucher à son jeton secret. */
+export async function linkDeviceToAccount(deviceId, accountId, t) {
+  if (!validId(deviceId) || !accountId) return;
+  const rec = (await getJson('devices/' + deviceId + '.json', t)) || { device_id: deviceId };
+  rec.account_id = accountId;
+  rec.linked_at = new Date().toISOString();
+  await putJson('devices/' + deviceId + '.json', rec, t);
+}
+
+/* Moyennes d'avis par conducteur : { driver_id: {avg, count} }. */
+export async function ratingsByDriver(t) {
+  const all = await listJson('ratings/', t);
+  const map = {};
+  for (const r of all) {
+    if (!r.driver_id || !Number.isInteger(r.stars)) continue;
+    const cur = map[r.driver_id] || { sum: 0, count: 0 };
+    cur.sum += r.stars;
+    cur.count += 1;
+    map[r.driver_id] = cur;
+  }
+  for (const k of Object.keys(map)) {
+    map[k] = { avg: Math.round((map[k].sum / map[k].count) * 10) / 10, count: map[k].count };
+  }
+  return map;
+}
+
+/* Clés de conducteurs bloqués par un appareil. */
+export async function blockedDriverKeys(deviceId, t) {
+  if (!validId(deviceId)) return [];
+  const rec = await getJson('blocks/' + deviceId + '.json', t);
+  return rec && Array.isArray(rec.blocked) ? rec.blocked : [];
+}
+
+/* Vérification conducteur d'un appareil, ou celle du compte lié
+   (conducteur connecté sur un nouvel appareil via OTP). */
+export async function verificationForDevice(deviceId, t) {
+  if (!validId(deviceId)) return null;
+  const direct = await getJson('verifications/' + deviceId + '.json', t);
+  if (direct) return direct;
+  const accountId = await accountIdForDevice(deviceId, t);
+  if (!accountId) return null;
+  const all = await listJson('verifications/', t);
+  return all.find((v) => v.account_id && v.account_id === accountId) || null;
 }

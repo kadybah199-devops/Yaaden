@@ -9,7 +9,8 @@
 import { send, handleOptions, requireToken, adminOk, clean, newId, readBody,
   rejectOversized, validPhone,
   getJson, putJson, listJson, todayISO,
-  requireDevice, rateLimited, clientIp, logAdmin } from './_lib.js';
+  requireDevice, rateLimited, clientIp, logAdmin,
+  accountFromSession, accountIdForDevice, driverKey, blockedDriverKeys } from './_lib.js';
 
 const MAX = { id: 60, name: 80, phone: 30 };
 const MAX_ACTIVE_BOOKINGS = 10;
@@ -21,8 +22,25 @@ function publicBooking(b) {
     ride_id: b.ride_id,
     passenger_name: b.passenger_name,
     passenger_phone: b.passenger_phone,
+    /* Téléphone vérifié par OTP au moment de la réservation (Lot 2) :
+       information pour le conducteur, jamais un blocage. */
+    passenger_verified: !!b.passenger_verified,
     seats: b.seats,
     status: b.status,
+  };
+}
+
+/* Résumé du trajet joint aux réservations du passager (permet d'afficher
+   et de noter un trajet passé, absent de la liste publique). */
+function rideSummary(r) {
+  if (!r) return null;
+  return {
+    id: r.id, from: r.from, to: r.to, date: r.date, time: r.time,
+    driver: r.driver, driver_key: driverKey(r.driver_id),
+    plate: r.plate || '', price: r.price, seats: r.seats,
+    seats_left: r.seats_left, type: r.type, car: r.car || '',
+    meeting: r.meeting || '', status: r.status,
+    trip_status: r.trip_status || 'idle', phone: r.phone || '',
   };
 }
 
@@ -62,10 +80,14 @@ export default async function handler(req, res) {
         }
         const ride = await getJson('rides/' + rideId + '.json', t);
         if (!ride) return send(res, 404, { ok: false, error: 'Trajet introuvable.' });
-        if (ride.driver_id !== driverId) {
-          return send(res, 403, { ok: false, error: 'Seul le conducteur voit ces réservations.' });
+        if (!adminOk(req)) {
+          if (!(await requireDevice(req, res, driverId, t))) return;
+          const myAccount = await accountIdForDevice(driverId, t);
+          if (ride.driver_id !== driverId &&
+              !(myAccount && ride.account_id && ride.account_id === myAccount)) {
+            return send(res, 403, { ok: false, error: 'Seul le conducteur voit ces réservations.' });
+          }
         }
-        if (!adminOk(req) && !(await requireDevice(req, res, driverId, t))) return;
         const all = await listJson('bookings/', t);
         const list = all.filter((b) => b.ride_id === rideId && b.status === 'confirmed')
           .map(publicBooking);
@@ -76,8 +98,16 @@ export default async function handler(req, res) {
       }
       if (!adminOk(req) && !(await requireDevice(req, res, passengerId, t))) return;
       const all = await listJson('bookings/', t);
-      const list = all.filter((b) => b.passenger_id === passengerId && b.status === 'confirmed')
-        .map(publicBooking);
+      /* Réservations de l'appareil + celles du compte lié (autre appareil). */
+      const myAccount = await accountIdForDevice(passengerId, t);
+      const mine = all.filter((b) => b.status === 'confirmed' &&
+        (b.passenger_id === passengerId ||
+          (myAccount && b.account_id && b.account_id === myAccount)));
+      const list = [];
+      for (const b of mine) {
+        const ride = await getJson('rides/' + b.ride_id + '.json', t);
+        list.push(Object.assign(publicBooking(b), { ride: rideSummary(ride) }));
+      }
       return send(res, 200, { ok: true, bookings: list });
     } catch (e) {
       console.error('bookings: lecture impossible', e);
@@ -111,8 +141,16 @@ export default async function handler(req, res) {
     if (ride.driver_id === passengerId) {
       return send(res, 400, { ok: false, error: 'Vous ne pouvez pas réserver votre propre trajet.' });
     }
+    if ((await blockedDriverKeys(passengerId, t)).includes(driverKey(ride.driver_id))) {
+      return send(res, 403, { ok: false, error: 'Vous avez bloqué ce conducteur.', code: 'driver_blocked' });
+    }
     const all = await listJson('bookings/', t);
-    const mine = all.filter((x) => x.passenger_id === passengerId && x.status === 'confirmed');
+    const sessionAccount = await accountFromSession(req, t);
+    const myAccount = (sessionAccount && sessionAccount.id) ||
+      (await accountIdForDevice(passengerId, t));
+    const mine = all.filter((x) => x.status === 'confirmed' &&
+      (x.passenger_id === passengerId ||
+        (myAccount && x.account_id && x.account_id === myAccount)));
     if (mine.some((x) => x.ride_id === rideId)) {
       return send(res, 409, { ok: false, error: 'Vous avez déjà une réservation sur ce trajet.', code: 'duplicate_booking' });
     }
@@ -131,6 +169,10 @@ export default async function handler(req, res) {
       created_at: new Date().toISOString(),
       ride_id: rideId,
       passenger_id: passengerId,
+      account_id: myAccount || null,
+      /* Passager vérifié : session valide + téléphone vérifié par OTP.
+         Sans compte, la réservation reste possible (pilote). */
+      passenger_verified: !!(sessionAccount && sessionAccount.phone_verified_at),
       passenger_name: passengerName,
       passenger_phone: passengerPhone,
       seats,
@@ -176,10 +218,16 @@ export default async function handler(req, res) {
     const passengerId = clean(b.passenger_id, MAX.id);
     const isAdmin = adminOk(req);
     if (!isAdmin) {
-      if (!passengerId || passengerId !== booking.passenger_id) {
+      if (!passengerId) {
         return send(res, 403, { ok: false, error: 'Seul le passager peut annuler cette réservation.' });
       }
       if (!(await requireDevice(req, res, passengerId, t))) return;
+      const myAccount = await accountIdForDevice(passengerId, t);
+      const owns = passengerId === booking.passenger_id ||
+        (myAccount && booking.account_id && booking.account_id === myAccount);
+      if (!owns) {
+        return send(res, 403, { ok: false, error: 'Seul le passager peut annuler cette réservation.' });
+      }
     }
     if (booking.status === 'cancelled') {
       return send(res, 200, { ok: true, already: true });

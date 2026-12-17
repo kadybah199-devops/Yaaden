@@ -2,7 +2,7 @@
 // POST /api/trip-status : le conducteur signale « j'arrive », « je suis arrivé »
 //   ou annule le signal (le statut est enregistré sur le trajet).
 // GET /api/trip-status?ride_id=<id> : statut actuel du trajet.
-import { send, handleOptions, requireToken, clean, readBody, rejectOversized, getJson, putJson, requireDevice } from './_lib.js';
+import { send, handleOptions, requireToken, clean, readBody, rejectOversized, getJson, putJson, requireDevice, accountIdForDevice } from './_lib.js';
 
 const STATUSES = ['idle', 'arriving', 'arrived'];
 
@@ -38,10 +38,12 @@ export default async function handler(req, res) {
     }
     const ride = await getJson('rides/' + rideId + '.json', t);
     if (!ride) return send(res, 404, { ok: false, error: 'Trajet introuvable.' });
-    if (ride.driver_id !== driverId) {
-      return send(res, 403, { ok: false, error: 'Seul le conducteur peut signaler l\u2019arrivée.' });
-    }
     if (!(await requireDevice(req, res, driverId, t))) return;
+    const myAccount = await accountIdForDevice(driverId, t);
+    if (ride.driver_id !== driverId &&
+        !(myAccount && ride.account_id && ride.account_id === myAccount)) {
+      return send(res, 403, { ok: false, error: 'Seul le conducteur peut signaler l’arrivée.' });
+    }
     ride.trip_status = status;
     ride.trip_status_at = status === 'idle' ? null : new Date().toISOString();
     try {

@@ -10,7 +10,7 @@
 'use strict';
 
 /* ---------- Constantes ---------- */
-const APP_VERSION = '8.0.0';
+const APP_VERSION = '8.1.0';
 const CITIES = ['Conakry','Kindia','Mamou','Labé','Kankan','Nzérékoré','Boké','Faranah','Siguiri','Coyah','Dubréka'];
 /* Communes et quartiers de Conakry pour les trajets en ville. */
 const CONAKRY_PLACES = ['Kaloum','Dixinn','Ratoma','Matam','Matoto','Kipé','Taouyah','Lambanyi','Cosa','Hamdallaye','Bambéto','Kaporo','Enco 5','Sangoyah','Nongo','Sonfonia','Kagbélen','Madina','Bonfi','Coléah'];
@@ -139,6 +139,12 @@ function avatarColor(name) {
 }
 function avatarHTML(name, cls) {
   return '<span class="avatar' + (cls ? ' ' + cls : '') + '" style="background:' + avatarColor(name) + '">' + esc(initials(name)) + '</span>';
+}
+/* Yaa en une phrase aux moments d'aide (mélange validé) : jamais
+   envahissante, toujours une seule phrase actionnable. */
+function yaaTipHTML(text) {
+  return '<p class="yaa-tip"><svg class="yaa-tip-avatar" aria-hidden="true">' +
+    '<use href="#yaa-avatar"/></svg><span><strong>Yaa :</strong> ' + text + '</span></p>';
 }
 function waLink(phone, text) {
   const num = String(phone).replace(/[^0-9]/g, '');
@@ -847,7 +853,7 @@ function driverPanelInner(trip) {
   const sharing = sharingState.active && sharingState.rideId === trip.serverId;
   const present = !!live.driver_present_at;
   const dis = function (cond) { return cond ? ' disabled' : ''; };
-  let html = '<div class="live-head"><strong>Suivi du trajet</strong>' +
+  let html = '<div class="live-head"><strong>Votre fil en direct</strong>' +
     '<span class="live-status">' + esc(TRIP_STATUS_LABELS[st] || st) + '</span></div>' +
     alertsHTML(trip);
   html += '<div class="live-actions">' +
@@ -859,7 +865,7 @@ function driverPanelInner(trip) {
     '<button type="button" class="btn btn-outline btn-small" data-live-action="arrived" data-ride-id="' + esc(trip.serverId) + '"' +
       dis(st === 'arrived' || st === 'in_progress' || st === 'finished') + '>Je suis arrivé</button>' +
     '<button type="button" class="btn btn-outline btn-small" data-live-action="presence" data-ride-id="' + esc(trip.serverId) + '"' +
-      dis(present || st === 'finished') + '>' + (present ? 'Présence confirmée ✓' : 'Je suis au rendez-vous') + '</button>' +
+      dis(present || st === 'finished') + '>' + (present ? 'Présence confirmée' : 'Je suis au rendez-vous') + '</button>' +
     '</div>';
   if (sharing) {
     html += '<p class="live-note">Votre position est partagée avec vos passagers confirmés uniquement. ' +
@@ -898,14 +904,15 @@ function passengerPanelInner(trip, booking, panelId) {
   const code = live.my_meeting_code || (booking && booking.meeting_code) || null;
   const present = !!live.my_passenger_present_at;
   const share = shareLinks[trip.serverId];
-  let html = '<div class="live-head"><img class="panel-illustration" src="assets/suivi-gps.svg" ' +
-    'alt="Illustration du suivi GPS du trajet" loading="lazy">' +
-    '<strong>Suivi du trajet</strong>' +
+  let html = '<div class="live-presquile"><img src="assets/hero-conakry-nuit.svg" ' +
+    'alt="Presqu’île de Conakry la nuit, itinéraire pointillé menthe" loading="lazy"></div>' +
+    '<div class="live-head"><strong>Votre fil en direct</strong>' +
     '<span class="live-status">' + esc(TRIP_STATUS_LABELS[st] || st) + '</span></div>' +
     alertsHTML(trip);
   if (code) {
     html += '<div class="meeting-code"><span>Votre code de rendez-vous — montrez-le au conducteur</span>' +
-      '<strong>' + esc(code) + '</strong></div>';
+      '<strong>' + esc(code) + '</strong></div>' +
+      yaaTipHTML('dites ce code au conducteur avant de monter, il confirme que c’est bien votre place.');
   }
   html += '<div class="yaaden-map" id="map-' + esc(panelId) + '"></div>' + estimateHTML(trip);
   /* Position du conducteur : distance, arrivée estimée, ancienneté. */
@@ -935,7 +942,7 @@ function passengerPanelInner(trip, booking, panelId) {
   html += '<div class="live-actions">' +
     '<button type="button" class="btn btn-primary btn-small" data-live-action="presence" data-ride-id="' + esc(trip.serverId) + '"' +
       (present || st === 'finished' ? ' disabled' : '') + '>' +
-      (present ? 'Présence confirmée ✓' : 'Je suis au rendez-vous') + '</button>' +
+      (present ? 'Présence confirmée' : 'Je suis au rendez-vous') + '</button>' +
     (trip.phone
       ? '<a class="btn btn-wa btn-small btn-contact" href="' + waLink(trip.phone, contactMsg) +
         '" target="_blank" rel="noopener"><svg class="ic"><use href="#i-wa"/></svg> Contacter le conducteur</a>'
@@ -1237,7 +1244,8 @@ async function renderSuivi(token) {
     if (d.location) fakeLive.location = d.location;
     liveData['suivi'] = fakeLive;
     trip.serverId = 'suivi';
-    let html = '<h1>Suivi du trajet</h1>' +
+    let html = '<div class="live-presquile"><img src="assets/hero-conakry-nuit.svg" alt="Presqu’île de Conakry la nuit, itinéraire pointillé menthe" loading="lazy"></div>' +
+      '<h1>Votre fil en direct</h1>' +
       '<p class="detail-route"><b>' + esc(trip.from) + ' → ' + esc(trip.to) + '</b>' +
       (trip.meeting ? '<br>Rendez-vous : ' + esc(trip.meeting) : '') + '</p>' +
       '<div class="arrival-status ' + (trip.trip_status === 'arrived' ? 'arrived'
@@ -1330,7 +1338,7 @@ function tripCardHTML(trip) {
   return '<button type="button" class="trip-card' + (trip.mine ? ' mine' : '') + '" data-trip="' + esc(trip.id) + '">' +
     '<div class="trip-top">' +
       '<div><div class="trip-route">' + esc(trip.from) + ' <span class="arrow">→</span> ' + esc(trip.to) + '</div>' +
-      '<div class="route-visual" aria-hidden="true"><span class="rv-dot"></span><span class="rv-line"></span><span class="rv-dot end"></span></div>' +
+      '<div class="route-visual" aria-hidden="true"><span class="rv-dot"></span><span class="rv-line"><span class="rv-car"><svg class="ic"><use href="#i-car"/></svg></span></span><span class="rv-dot end"></span></div>' +
       '<div class="trip-date"><svg class="ic"><use href="#i-cal"/></svg>' + esc(shortDate(trip.date)) +
       ' · <svg class="ic"><use href="#i-clock"/></svg>' + esc(trip.time) + '</div></div>' +
       '<div class="trip-price"><b>' + esc(fmtGNF(trip.price)) + '</b><span>par place</span></div>' +
@@ -1560,11 +1568,11 @@ function toggleGeo() {
    (CONAKRY_PLACES) et Conakry, Kindia (CITIES). */
 const CORRIDORS = [
   { num: '01', from: 'Kipé', to: 'Kaloum', type: 'ville',
-    label: 'En ville · Conakry', img: 'assets/corridor-1.svg' },
+    label: 'En ville · départs le matin', img: 'assets/corridor-1.svg' },
   { num: '02', from: 'Bambéto', to: 'Matoto', type: 'ville',
-    label: 'En ville · Conakry', img: 'assets/corridor-2.svg' },
+    label: 'En ville · heures de pointe', img: 'assets/corridor-2.svg' },
   { num: '03', from: 'Conakry', to: 'Kindia', type: 'inter',
-    label: 'Entre villes', img: 'assets/corridor-3.svg' }
+    label: 'Entre villes · tôt le matin', img: 'assets/corridor-3.svg' }
 ];
 function renderCorridors() {
   const box = document.getElementById('corridors');
@@ -1725,9 +1733,9 @@ function renderPublishProgress() {
     '. Vous pouvez revenir en arrière sans perdre ce que vous avez saisi.</p>' +
     '<div class="publish-progress-nav">' +
     '<button type="button" class="btn btn-outline btn-small" data-publish-prev="1"' +
-    (publishStep === 0 ? ' disabled' : '') + '>← Précédent</button>' +
+    (publishStep === 0 ? ' disabled' : '') + '><svg class="ic"><use href="#i-back"/></svg> Précédent</button>' +
     '<button type="button" class="btn btn-primary btn-small" data-publish-next="1">' +
-    (publishStep === total - 1 ? 'Aller à la publication ↓' : 'Suivant →') + '</button></div>';
+    (publishStep === total - 1 ? 'Aller à la publication' : 'Suivant <svg class="ic"><use href="#i-chev"/></svg>') + '</button></div>';
   /* Surlignage visuel de la section courante (classe pour le CSS). */
   PUBLISH_STEPS.forEach(function (_, i) {
     publishStepContainers(i).forEach(function (el) {
@@ -1934,7 +1942,17 @@ function renderMyTrips() {
   const published = publishedTrips().filter(function (t) { return !t.server || t.status !== 'cancelled'; });
   document.getElementById('count-bookings').textContent = bookings.length || '';
   document.getElementById('count-published').textContent = published.length || '';
-  document.getElementById('trips-dot').hidden = bookings.length === 0 && published.length === 0;
+  const activeBookings = bookings.filter(function (b) {
+    const t = findTrip(b.tripId);
+    if (!t) return b.status !== 'cancelled';
+    const g = bookingGroup(b, t);
+    return g === 'a-venir' || g === 'en-cours';
+  }).length;
+  const tripsBadge = document.getElementById('trips-badge');
+  if (tripsBadge) {
+    tripsBadge.hidden = activeBookings === 0;
+    tripsBadge.textContent = activeBookings > 99 ? '99+' : String(activeBookings);
+  }
 
   if (currentTab === 'history') {
     box.innerHTML = historyHTML();
@@ -1974,7 +1992,7 @@ function renderMyTrips() {
           '<strong>Noter le conducteur</strong>' +
           '<div class="rate-stars">' + [1,2,3,4,5].map(function (n) {
             return '<button type="button" class="rate-star" data-rate-star="' + n +
-              '" data-rate-booking="' + esc(b.serverBookingId) + '" aria-label="' + n + ' étoile(s)">★</button>';
+              '" data-rate-booking="' + esc(b.serverBookingId) + '" aria-label="' + n + ' étoile(s)"><svg class="ic"><use href="#i-star"/></svg></button>';
           }).join('') + '</div>' +
           '<input type="text" class="rate-comment" maxlength="500" placeholder="Votre avis (facultatif)">' +
           '<button type="button" class="btn btn-primary btn-small" data-rate-send="' +
@@ -1984,7 +2002,16 @@ function renderMyTrips() {
       const msg = 'Bonjour ' + trip.driver + ' ! Je suis passager Yaaden pour le trajet ' +
         trip.from + ' → ' + trip.to + ' du ' + shortDate(trip.date) + ' à ' + trip.time +
         ' (' + b.seats + ' place' + (b.seats > 1 ? 's' : '') + ').';
-      return { group: group, html: '<div class="booking-card booking-' + group + '">' + tripCardHTML(trip) +
+      const statusLabel = { 'en-cours': 'En cours', 'a-venir': 'Confirmé', 'terminees': 'Terminé', 'annulees': 'Annulé' }[group] || group;
+      const ticketCode = (liveData[trip.serverId] && liveData[trip.serverId].my_meeting_code) ||
+        b.meeting_code || null;
+      return { group: group, html: '<div class="booking-card booking-' + group + '">' +
+        '<p class="ticket-status status-' + group + '">' + esc(statusLabel) + ' · ' +
+        esc(shortDate(trip.date)) + ' ' + esc(trip.time) + '</p>' + tripCardHTML(trip) +
+        (ticketCode && (group === 'a-venir' || group === 'en-cours')
+          ? '<div class="ticket-code"><span>Code à dire au conducteur</span><strong>' +
+            esc(ticketCode) + '</strong></div>' + yaaTipHTML('montrez ce code au conducteur avant de monter.')
+          : '') +
         arrivalStatusHTML(trip) +
         (trip.server ? passengerPanelHTML(trip, b) : '') +
         (b.serverBookingId ? paymentBoxHTML(b, trip, 'passenger') : '') + rateHTML +
@@ -2087,6 +2114,7 @@ function renderDetail() {
     trip.from + ' → ' + trip.to + ' du ' + shortDate(trip.date) + ' à ' + trip.time + '.';
   const v = driverVerification(trip);
   let html = '<h2 id="detail-title">' + esc(trip.from) + ' → ' + esc(trip.to) + '</h2>' +
+    '<div class="route-visual detail-fil" aria-hidden="true"><span class="rv-dot"></span><span class="rv-line"><span class="rv-car"><svg class="ic"><use href="#i-car"/></svg></span></span><span class="rv-dot end"></span></div>' +
     '<p class="detail-route"><b>' + esc(prettyDate(trip.date)) + '</b> · départ à <b>' + esc(trip.time) + '</b></p>' +
     verifyLineHTML(v, trip) + insuranceLineHTML(trip) +
     '<div class="detail-driver">' + avatarHTML(trip.driver) +
@@ -2133,8 +2161,8 @@ function renderDetail() {
   html += '<div class="live-actions"><button type="button" class="btn btn-outline btn-small" data-fav-toggle="1" ' +
     'data-fav-from="' + esc(trip.from) + '" data-fav-to="' + esc(trip.to) +
     '" data-fav-type="' + esc(trip.type) + '">' +
-    (isFavorite(trip.from, trip.to, trip.type)
-      ? '★ Retirer des favoris' : '☆ Ajouter aux favoris') + '</button></div>';
+    '<svg class="ic"><use href="#i-star"/></svg> ' + (isFavorite(trip.from, trip.to, trip.type)
+      ? 'Retirer des favoris' : 'Ajouter aux favoris') + '</button></div>';
   if (trip.mine) {
     html += '<div class="booked-ok"><svg class="ic"><use href="#i-car"/></svg>C\u2019est votre trajet publié.</div>';
   } else if (booked) {
@@ -2154,7 +2182,8 @@ function renderDetail() {
   } else if (left === 0) {
     html += '<div class="booked-ok" style="background:#FFF1F1;color:var(--danger)">Ce trajet est complet.</div>';
   } else {
-    html += '<div class="booking-box"><h3>Réserver mes places</h3>' +
+    html += yaaTipHTML('le prix est par place, payé en espèces au conducteur. Après la réservation, vous recevrez un code à lui dire.') +
+      '<div class="booking-box"><h3>Réserver mes places</h3>' +
       '<div class="booking-row"><span>Nombre de places</span>' +
       '<div class="stepper"><button type="button" class="step-btn" data-detail-step="-1">−</button>' +
       '<span class="step-val" id="detail-seats-val">' + detailSeats + '</span>' +
@@ -2180,7 +2209,7 @@ function renderDetail() {
         if (!box || !res.data || !res.data.ok) return;
         box.innerHTML = (res.data.ratings || []).slice(0, 5).map(function (r) {
           return '<div class="review"><b>' + esc(r.first_name) + '</b> · ' +
-            '★'.repeat(r.stars) + (r.comment ? '<p>' + esc(r.comment) + '</p>' : '') + '</div>';
+            esc(r.stars) + ' / 5' + (r.comment ? '<p>' + esc(r.comment) + '</p>' : '') + '</div>';
         }).join('');
       }).catch(function () {});
   }
@@ -2420,8 +2449,11 @@ function showScreen(name, navKey) {
      l'écran search (data-nav home/search) — une seule reste active. */
   const targetNav = navKey || (name === 'search' ? 'home' : name);
   document.querySelectorAll('.nav-btn').forEach(function (b) {
-    b.classList.toggle('active', b.dataset.screen === name &&
-      (!b.dataset.nav || b.dataset.nav === targetNav));
+    const on = b.dataset.screen === name &&
+      (!b.dataset.nav || b.dataset.nav === targetNav);
+    b.classList.toggle('active', on);
+    if (on) b.setAttribute('aria-current', 'page');
+    else b.removeAttribute('aria-current');
   });
   document.getElementById('screen-' + name).classList.add('active');
   if (name === 'trips') renderMyTrips();
@@ -2545,6 +2577,12 @@ function renderVerifyStatus() {
     alerts += '<div class="verify-status-box pending" style="margin-top:10px"><svg class="ic"><use href="#i-clock"/></svg><div><strong>' +
       esc(docLabels[d.document] || d.document) + ' : expiration dans ' + d.days + ' jour(s)</strong><span>Pensez à le renouveler.</span></div></div>';
   });
+  const yaaDoc = document.getElementById('yaa-doc-tip');
+  if (yaaDoc) {
+    yaaDoc.innerHTML = (expired.length || soon.length)
+      ? yaaTipHTML('un document arrive à expiration : renouvelez-le pour continuer à publier sans interruption.')
+      : '';
+  }
   if (verification.status === 'verified') {
     box.innerHTML = '<div class="verify-status-box ok"><svg class="ic"><use href="#i-shield"/></svg><div><strong>Identité vérifiée</strong><span>Vos trajets affichent le badge « Vérifié ». Plaque : ' + esc(verification.plate || '—') + '</span></div></div>' +
       alerts +
@@ -2607,7 +2645,7 @@ let threadState = { bookingId: null, title: '', canSend: false };
 const PAYMENT_LABELS = {
   unpaid: 'Non effectué',
   declared: 'Déclaré par le passager — en attente de confirmation du conducteur',
-  confirmed: 'Confirmé par le conducteur ✓',
+  confirmed: 'Confirmé par le conducteur',
   disputed: 'Contesté — parlez-en dans les messages ou contactez le support'
 };
 
@@ -2645,6 +2683,7 @@ function paymentBoxHTML(booking, trip, role) {
       : '') +
     '<p class="live-note">État : <b>' + esc(PAYMENT_LABELS[status] || status) + '</b></p>' +
     '<p class="live-note">Yaaden n’encaisse pas l’argent : payez le conducteur directement, en espèces (ou Orange Money entre vous). Ici, vous déclarez seulement le paiement.</p>' +
+    yaaTipHTML('payez en espèces à l’arrivée, puis touchez « J’ai payé » ici.') +
     (actions ? '<div class="live-actions">' + actions + '</div>' : '') +
     '</div>';
 }
@@ -2816,7 +2855,7 @@ async function renderPushStatus() {
   } else {
     const sub = await currentPushSubscription();
     if (sub) {
-      html = '<p class="live-note"><b>Activées sur ce téléphone ✓</b> Vous serez prévenu même quand Yaaden est fermé ' +
+      html = '<p class="live-note"><b>Activées sur ce téléphone</b> Vous serez prévenu même quand Yaaden est fermé ' +
         '(réservation, conducteur qui arrive, nouveau message).</p>' +
         '<div class="live-actions"><button type="button" class="btn btn-outline btn-small" id="push-off">Désactiver sur ce téléphone</button></div>';
     } else {
@@ -2879,7 +2918,7 @@ async function enablePush() {
       toast((res.data && res.data.error) || 'Activation impossible pour le moment.');
       return;
     }
-    toast('Notifications activées sur ce téléphone ✓');
+    toast('Notifications activées sur ce téléphone');
     renderPushStatus();
   } catch (e) {
     toast('Activation impossible sur cet appareil — le centre de notifications reste disponible.');
@@ -3057,7 +3096,7 @@ async function openPassengers(rideServerId, title) {
         return '<div class="passenger-row">' +
           '<strong>' + esc(b.passenger_name) + '</strong>' +
           '<span class="live-note">' + b.seats + ' place' + (b.seats > 1 ? 's' : '') +
-          (b.passenger_verified ? ' · téléphone vérifié ✓' : '') + '</span>' +
+          (b.passenger_verified ? ' · téléphone vérifié' : '') + '</span>' +
           paymentBoxHTML(fakeBooking, null, 'driver') +
           '<div class="live-actions">' +
           '<button type="button" class="btn btn-primary btn-small" data-msg-open="' +
@@ -3092,7 +3131,7 @@ function toggleFavorite(from, to, type) {
     toast('Retiré des favoris.');
   } else {
     favorites.push({ from: from, to: to, type: type });
-    toast('Ajouté aux favoris ★');
+    toast('Ajouté aux favoris');
   }
   saveJSON(LS_FAVORITES, favorites);
   renderFavorites();
@@ -3103,7 +3142,7 @@ function renderFavorites() {
   if (!box || !chips) return;
   box.hidden = favorites.length === 0;
   chips.innerHTML = favorites.map(function (f, i) {
-    return '<button type="button" class="chip" data-fav-search="' + i + '">★ ' +
+    return '<button type="button" class="chip" data-fav-search="' + i + '"><svg class="ic"><use href="#i-star"/></svg> ' +
       esc(f.from) + ' → ' + esc(f.to) + '</button>';
   }).join('');
 }

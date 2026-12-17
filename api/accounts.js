@@ -9,7 +9,7 @@
 // GET /api/accounts (x-session-token) : profil du compte.
 // POST /api/accounts?action=logout (x-session-token) : ferme la session.
 //
-// Fournisseur SMS : OTP_PROVIDER=twilio|africastalking + clés en
+// Fournisseur SMS : OTP_PROVIDER=messente|twilio|africastalking + clés en
 // variables d'environnement (jamais en dur). Sans fournisseur :
 //   - OTP_TEST_MODE=1 : mode test explicite — le code est journalisé
 //     côté serveur et renvoyé dans test_code (à ne JAMAIS activer en
@@ -30,6 +30,10 @@ const SESSION_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 /* ---------- Abstraction fournisseur SMS ---------- */
 function otpProvider() {
   const p = String(process.env.OTP_PROVIDER || '').toLowerCase();
+  if (p === 'messente') {
+    return (process.env.MESSENTE_API_USERNAME && process.env.MESSENTE_API_PASSWORD)
+      ? 'messente' : null;
+  }
   if (p === 'twilio') {
     return (process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && process.env.TWILIO_FROM)
       ? 'twilio' : null;
@@ -38,6 +42,29 @@ function otpProvider() {
     return (process.env.AT_USERNAME && process.env.AT_API_KEY) ? 'africastalking' : null;
   }
   return null;
+}
+
+/* Messente Omnichannel API : POST https://api.messente.com/v1/omnimessage
+   en Basic Auth (username/password API), sender alphanumérique
+   MESSENTE_SENDER_ID (défaut « Yaaden », à enregistrer chez Messente
+   pour la Guinée avant tout envoi réel). Sans clés : fournisseur null,
+   donc 503 propre, aucun envoi. */
+async function sendViaMessente(phone, code) {
+  const auth = Buffer.from(
+    process.env.MESSENTE_API_USERNAME + ':' + process.env.MESSENTE_API_PASSWORD
+  ).toString('base64');
+  const res = await fetch('https://api.messente.com/v1/omnimessage', {
+    method: 'POST',
+    headers: { Authorization: 'Basic ' + auth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      to: phone,
+      messages: [{
+        text: 'Yaaden : votre code de verification est ' + code + ' (valable 10 minutes).',
+        sender: process.env.MESSENTE_SENDER_ID || 'Yaaden',
+      }],
+    }),
+  });
+  if (!res.ok) throw new Error('messente_http_' + res.status);
 }
 
 async function sendViaTwilio(phone, code) {
@@ -79,6 +106,7 @@ async function sendViaAfricasTalking(phone, code) {
    ou lève une erreur. Ne journalise jamais le code hors mode test. */
 async function sendOtp(phone, code) {
   const provider = otpProvider();
+  if (provider === 'messente') { await sendViaMessente(phone, code); return 'sent'; }
   if (provider === 'twilio') { await sendViaTwilio(phone, code); return 'sent'; }
   if (provider === 'africastalking') { await sendViaAfricasTalking(phone, code); return 'sent'; }
   if (process.env.OTP_TEST_MODE === '1') {

@@ -181,3 +181,30 @@ Un service de **Digifind** — transformation digitale & IA.
   page admin en `noindex`.
 - Page de confidentialité publique : `privacy.html` (lien dans le pied de page),
   requise par Google Play et l'App Store.
+
+## Nouveautés (v7.5 — Lot 2 comptes et vérification renforcée)
+
+- **Comptes téléphone + OTP** (`api/accounts.js`) : code 6 chiffres
+  (empreinte seule stockée, 10 min, 5 essais, débit limité), session
+  90 jours, appareil lié au compte (réservations et statut conducteur
+  suivent la personne). Fournisseur SMS à brancher par variables
+  d'environnement (`OTP_PROVIDER=twilio|africastalking` + clés) ;
+  **sans fournisseur, l'API répond 503 « Vérification par SMS bientôt
+  disponible »** et aucun compte vérifié n'est créé. `OTP_TEST_MODE=1`
+  est réservé aux tests locaux (code renvoyé dans `test_code`).
+- **Passager vérifié** : réservation avec session vérifiée marquée
+  `passenger_verified` (visible du conducteur) ; sans compte, la
+  réservation reste possible.
+- **Profil conducteur complet** : permis, véhicule structuré, expirations
+  carte grise/assurance ; approbation admin par document ; document
+  expiré = publication bloquée (`document_expired`), alertes à 30 jours ;
+  numéro de permis jamais public.
+- **Signalement et blocage** (`api/reports.js`) : signalements lus par
+  l'admin uniquement ; blocage par clé conducteur non réversible
+  (`driver_key`), trajets masqués côté API et client.
+- **Notes et avis** (`api/ratings.js`) : après trajet terminé, un avis
+  par réservation, moyenne exposée sur les trajets, avis publics sans
+  téléphone ni identifiant passager.
+- **Base Postgres prête à brancher** (`db/`) : schéma complet, migration
+  idempotente depuis le Blob, étapes d'activation dans `db/README.md`.
+  Non activée : les API lisent toujours le Blob.

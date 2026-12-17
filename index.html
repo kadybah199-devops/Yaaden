@@ -291,6 +291,27 @@
         <p class="form-note">Vos trajets publiés et vos réservations sont visibles par les autres utilisateurs de Yaaden.</p>
       </form>
 
+      <div class="form-card" id="account-card">
+        <h2 class="verify-title"><svg class="ic"><use href="#i-phone"/></svg> Mon compte</h2>
+        <p class="verify-sub">Vérifiez votre numéro par SMS : vos réservations et votre statut conducteur vous suivent sur un autre téléphone.</p>
+        <div id="account-status"></div>
+        <form id="account-form" autocomplete="off">
+          <label class="field">
+            <span class="field-label"><svg class="ic"><use href="#i-phone"/></svg> Téléphone</span>
+            <input type="tel" id="acct-phone" placeholder="Ex. : 620 12 34 56" maxlength="20">
+          </label>
+          <button type="submit" class="btn btn-primary btn-big" id="acct-send"><svg class="ic"><use href="#i-send"/></svg> Recevoir le code par SMS</button>
+          <div id="acct-otp-row" hidden>
+            <label class="field" style="margin-top:12px">
+              <span class="field-label">Code reçu par SMS (6 chiffres)</span>
+              <input type="text" id="acct-code" inputmode="numeric" autocomplete="one-time-code" placeholder="123456" maxlength="6">
+            </label>
+            <button type="button" class="btn btn-primary btn-big" id="acct-verify"><svg class="ic"><use href="#i-check"/></svg> Vérifier mon numéro</button>
+          </div>
+          <p class="form-note" id="acct-note"></p>
+        </form>
+      </div>
+
       <div class="form-card" id="verify-card">
         <h2 class="verify-title"><svg class="ic"><use href="#i-shield"/></svg> Vérification conducteur</h2>
         <p class="verify-sub">La vérification est obligatoire pour publier un trajet : vos passagers voient le badge « Vérifié ».</p>
@@ -300,6 +321,45 @@
             <span class="field-label"><svg class="ic"><use href="#i-car"/></svg> Plaque d'immatriculation</span>
             <input type="text" id="verify-plate" placeholder="Ex. : RC 1234 AB" maxlength="20">
           </label>
+          <div class="field-row">
+            <label class="field">
+              <span class="field-label">Marque du véhicule</span>
+              <input type="text" id="verify-brand" placeholder="Ex. : Toyota" maxlength="40">
+            </label>
+            <label class="field">
+              <span class="field-label">Modèle</span>
+              <input type="text" id="verify-model" placeholder="Ex. : Corolla" maxlength="40">
+            </label>
+          </div>
+          <div class="field-row">
+            <label class="field">
+              <span class="field-label">Couleur</span>
+              <input type="text" id="verify-color" placeholder="Ex. : Grise" maxlength="40">
+            </label>
+            <label class="field">
+              <span class="field-label">Places du véhicule</span>
+              <input type="number" id="verify-seats" min="1" max="12" placeholder="5">
+            </label>
+          </div>
+          <label class="field">
+            <span class="field-label">Numéro de permis de conduire</span>
+            <input type="text" id="verify-license" placeholder="Ex. : GN-123456" maxlength="30">
+          </label>
+          <div class="field-row">
+            <label class="field">
+              <span class="field-label">Expiration du permis</span>
+              <input type="date" id="verify-license-expiry">
+            </label>
+            <label class="field">
+              <span class="field-label">Expiration carte grise</span>
+              <input type="date" id="verify-registration-expiry">
+            </label>
+          </div>
+          <label class="field">
+            <span class="field-label">Expiration de l'assurance</span>
+            <input type="date" id="verify-insurance-expiry">
+          </label>
+          <p class="form-note"><svg class="ic"><use href="#i-shield"/></svg> Permis et documents : visibles par l'équipe Yaaden uniquement, jamais montrés aux passagers. Un document expiré bloque la publication.</p>
           <label class="field">
             <span class="field-label">Photo de votre pièce d'identité</span>
             <input type="file" id="verify-id" accept="image/*" class="file-input">
@@ -322,7 +382,7 @@
       </div>
       <footer class="app-footer">
         <img src="assets/digifind-logo.svg" alt="Digifind — Transformation digitale &amp; IA" class="footer-logo">
-        <p>Yaaden — version 7.4<br>Un service de <strong>Digifind</strong> · <a href="privacy.html">Confidentialité</a></p>
+        <p>Yaaden — version 7.5<br>Un service de <strong>Digifind</strong> · <a href="privacy.html">Confidentialité</a></p>
       </footer>
     </section>
   </main>

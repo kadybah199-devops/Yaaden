@@ -59,6 +59,7 @@
     <div class="tabs">
       <button type="button" class="tab active" data-tab="verifs">Vérifications</button>
       <button type="button" class="tab" data-tab="rides">Trajets</button>
+      <button type="button" class="tab" data-tab="reports">Signalements</button>
     </div>
     <div class="head-row">
       <p id="list-count"></p>
@@ -113,6 +114,23 @@
     html += '<p class="item-line">' + pill + ' · Plaque : <b>' + esc(v.plate || "—") + '</b></p>';
     html += '<p class="item-line">Tél. : ' + (wa ? '<a href="https://wa.me/' + wa + '" target="_blank" rel="noopener">' + esc(v.driver_phone) + '</a>' : esc(v.driver_phone || "")) + '</p>';
     if (v.note) html += '<p class="item-line">Note : ' + esc(v.note) + '</p>';
+    var veh = [v.vehicle_brand, v.vehicle_model, v.vehicle_color].filter(Boolean).join(" ");
+    if (veh || v.vehicle_seats) html += '<p class="item-line">Véhicule : ' + esc(veh) + (v.vehicle_seats ? ' · ' + v.vehicle_seats + ' places' : '') + '</p>';
+    if (v.license_number) html += '<p class="item-line">Permis : ' + esc(v.license_number) + (v.license_expiry ? ' (exp. ' + esc(v.license_expiry) + ')' : '') + '</p>';
+    if (v.registration_expiry) html += '<p class="item-line">Carte grise exp. : ' + esc(v.registration_expiry) + '</p>';
+    if (v.insurance_expiry) html += '<p class="item-line">Assurance exp. : ' + esc(v.insurance_expiry) + '</p>';
+    if (v.documents_expired && v.documents_expired.length) html += '<p class="item-line">⚠ Expiré : ' + esc(v.documents_expired.join(", ")) + '</p>';
+    if (v.documents) {
+      var labels = { identity: "Identité", license: "Permis", registration: "Carte grise", insurance: "Assurance" };
+      html += '<div class="actions">';
+      Object.keys(labels).forEach(function (doc) {
+        var st = v.documents[doc] ? v.documents[doc].status : "missing";
+        html += '<span class="item-line">' + labels[doc] + ' : <b>' + esc(st) + '</b> ' +
+          '<button type="button" class="btn btn-mint btn-small" data-doc="' + doc + '" data-doc-decision="approved" data-driver="' + esc(v.driver_id) + '">✓</button> ' +
+          '<button type="button" class="btn btn-danger btn-small" data-doc="' + doc + '" data-doc-decision="rejected" data-driver="' + esc(v.driver_id) + '">✗</button></span>';
+      });
+      html += '</div>';
+    }
     html += '<div class="actions">';
     if (v.status === "pending") {
       html += '<button type="button" class="btn btn-mint btn-small" data-decide="verified" data-driver="' + esc(v.driver_id) + '">Vérifier</button>';
@@ -133,6 +151,15 @@
     return html;
   }
 
+  function reportCard(r) {
+    var html = '<article class="card"><div class="item-head"><strong>' + esc(r.reason) + '</strong><span class="item-date">' + esc(fmtDate(r.created_at)) + '</span></div>';
+    if (r.target_name) html += '<p class="item-line">Personne signalée : ' + esc(r.target_name) + (r.target_phone ? ' · ' + esc(r.target_phone) : '') + '</p>';
+    if (r.ride_id) html += '<p class="item-line">Trajet : ' + esc(r.ride_id) + '</p>';
+    if (r.details) html += '<p class="item-line">' + esc(r.details) + '</p>';
+    html += '<p class="item-line">Statut : ' + esc(r.status || "open") + '</p></article>';
+    return html;
+  }
+
   function load() {
     listStatus.textContent = "Chargement…";
     listEl.innerHTML = "";
@@ -142,6 +169,14 @@
         var items = x.d.verifications || [];
         listCount.textContent = items.length + " demande" + (items.length > 1 ? "s" : "");
         listEl.innerHTML = items.length ? items.map(verifCard).join("") : '<div class="empty">Aucune demande de vérification.</div>';
+        listStatus.textContent = "";
+      }).catch(function () { listStatus.textContent = "Impossible de charger. Vérifiez la connexion."; });
+    } else if (tab === "reports") {
+      api("/api/reports").then(function (r) { return r.json().then(function (d) { return { status: r.status, d: d }; }); }).then(function (x) {
+        if (!x.d.ok) { listStatus.textContent = x.d.error || "Erreur de chargement."; return; }
+        var items = x.d.reports || [];
+        listCount.textContent = items.length + " signalement" + (items.length > 1 ? "s" : "");
+        listEl.innerHTML = items.length ? items.map(reportCard).join("") : '<div class="empty">Aucun signalement.</div>';
         listStatus.textContent = "";
       }).catch(function () { listStatus.textContent = "Impossible de charger. Vérifiez la connexion."; });
     } else {
@@ -188,6 +223,17 @@
       api("/api/verifications?action=decide", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ driver_id: decide.dataset.driver, decision: decide.dataset.decide }) })
         .then(function (r) { return r.json(); }).then(function (d) {
           listStatus.textContent = d.ok ? "Décision enregistrée." : (d.error || "Erreur.");
+          load();
+        }).catch(function () { listStatus.textContent = "Erreur de connexion."; });
+      return;
+    }
+    var docBtn = e.target.closest("[data-doc]");
+    if (docBtn) {
+      var documents = {};
+      documents[docBtn.dataset.doc] = docBtn.dataset.docDecision;
+      api("/api/verifications?action=decide", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ driver_id: docBtn.dataset.driver, documents: documents }) })
+        .then(function (r) { return r.json(); }).then(function (d) {
+          listStatus.textContent = d.ok ? "Document mis à jour (statut : " + d.status + ")." : (d.error || "Erreur.");
           load();
         }).catch(function () { listStatus.textContent = "Erreur de connexion."; });
       return;

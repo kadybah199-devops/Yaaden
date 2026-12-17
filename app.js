@@ -16,6 +16,10 @@ const LS_CHAT_SEEN = 'yaaden_chat_seen_v1';
 const LS_STATUS = 'yaaden_trip_status_v1';
 const LS_VERIFY = 'yaaden_verification_v1';
 const LS_DEVICE = 'yaaden_device_id_v1';
+const LS_SESSION = 'yaaden_session_v1';   /* jeton de session compte (Lot 2) */
+const LS_ACCOUNT = 'yaaden_account_v1';   /* profil compte vérifié */
+const LS_BLOCKED = 'yaaden_blocked_v1';   /* clés conducteurs bloqués */
+const LS_RATED = 'yaaden_rated_v1';       /* réservations déjà notées */
 const LS_SECRET = 'yaaden_device_secret_v1';
 /* API du backend partagé (adresse absolue : l'appli Android appelle le site). */
 const API_BASE = 'https://yaaden.vercel.app/api';
@@ -67,7 +71,10 @@ let verifiedOnly = false;
 let serverRides = [];      /* trajets réels du serveur (format API, non mappés) */
 let myServerTrips = [];    /* mes trajets publiés sur le serveur */
 let serverBookings = [];   /* mes réservations sur le serveur */
-let serverVerification = null; /* {status, plate} — statut vérifié côté serveur */
+let serverVerification = null; /* {status, plate, documents_expiring_soon…} */
+let account = loadJSON(LS_ACCOUNT, null); /* compte téléphone vérifié (Lot 2) */
+let blockedKeys = loadJSON(LS_BLOCKED, []); /* conducteurs bloqués */
+let ratedBookings = loadJSON(LS_RATED, []);
 let serverOnline = false;
 let refreshing = false;
 
@@ -191,6 +198,10 @@ async function apiFetch(path, opts) {
   const secret = deviceSecret();
   if (secret) o.headers['x-device-secret'] = secret;
   try {
+    const session = localStorage.getItem(LS_SESSION);
+    if (session) o.headers['x-session-token'] = session;
+  } catch (e) {}
+  try {
     const res = await fetch(API_BASE + path, Object.assign(o, ctrl ? { signal: ctrl.signal } : {}));
     let data = {};
     try { data = await res.json(); } catch (e) { data = {}; }
@@ -207,6 +218,10 @@ function mapServerRide(r) {
     car: r.car || 'Véhicule non précisé', phone: r.phone || '',
     options: r.options || [], meeting: r.meeting || '', desc: r.desc || '',
     mine: !!r.mine, verified: !!r.verified, plate: r.plate || '',
+    driver_key: r.driver_key || '',
+    rating_avg: (r.rating_avg === undefined ? null : r.rating_avg),
+    rating_count: r.rating_count || 0,
+    vehicle: r.vehicle || null,
     trip_status: r.trip_status || 'idle', status: r.status || 'active'
   };
 }
@@ -214,7 +229,9 @@ function mapServerRide(r) {
 function mergeServerBookings() {
   const localOnly = bookings.filter(function (b) { return !b.serverBookingId; });
   const fromServer = serverBookings.map(function (b) {
-    return { id: 'sb-' + b.id, serverBookingId: b.id, tripId: 'srv-' + b.ride_id, seats: b.seats, at: b.created_at };
+    return { id: 'sb-' + b.id, serverBookingId: b.id, tripId: 'srv-' + b.ride_id,
+      seats: b.seats, at: b.created_at, passenger_verified: !!b.passenger_verified,
+      rideSummary: b.ride || null };
   });
   bookings = localOnly.concat(fromServer);
   saveJSON(LS_BOOKINGS, bookings);
@@ -244,8 +261,8 @@ async function syncPending() {
     try {
       const res = await apiFetch('/verifications', { method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ driver_id: deviceId(), driver_name: profile.name,
-          driver_phone: profile.phone, plate: verification.plate }) });
+        body: JSON.stringify(Object.assign({ driver_id: deviceId(), driver_name: profile.name,
+          driver_phone: profile.phone, plate: verification.plate }, verification.fields || {})) });
       if (res.data && res.data.ok) {
         delete verification.pendingSync;
         verification.status = res.data.status;
@@ -280,12 +297,32 @@ async function refreshServer() {
     }
     const vRes = await apiFetch('/verifications?driver_id=' + encodeURIComponent(deviceId()));
     if (vRes.status === 200 && vRes.data.ok) {
-      serverVerification = { status: vRes.data.status, plate: vRes.data.plate || '' };
+      serverVerification = { status: vRes.data.status, plate: vRes.data.plate || '',
+        documents_expired: vRes.data.documents_expired || [],
+        documents_expiring_soon: vRes.data.documents_expiring_soon || [] };
       if (serverVerification.status === 'verified' || serverVerification.status === 'pending') {
         verification = Object.assign({}, verification, { status: serverVerification.status, plate: serverVerification.plate });
         saveJSON(LS_VERIFY, verification);
       }
       serverOnline = true;
+    }
+    const blRes = await apiFetch('/reports?device_id=' + encodeURIComponent(deviceId()));
+    if (blRes.status === 200 && blRes.data.ok && Array.isArray(blRes.data.blocked)) {
+      blockedKeys = blRes.data.blocked;
+      saveJSON(LS_BLOCKED, blockedKeys);
+    }
+    let session = null;
+    try { session = localStorage.getItem(LS_SESSION); } catch (e) {}
+    if (session) {
+      const aRes = await apiFetch('/accounts');
+      if (aRes.status === 200 && aRes.data.ok) {
+        account = aRes.data.account;
+        saveJSON(LS_ACCOUNT, account);
+      } else if (aRes.status === 401) {
+        account = null;
+        saveJSON(LS_ACCOUNT, null);
+        try { localStorage.removeItem(LS_SESSION); } catch (e) {}
+      }
     }
     await syncPending();
   } catch (e) { serverOnline = false; }
@@ -294,6 +331,7 @@ async function refreshServer() {
   refreshResults();
   renderMyTrips();
   renderVerifyStatus();
+  renderAccount();
   if (currentDetailId) renderDetail();
 }
 /* Statut de vérification (serveur si connu, sinon local). */
@@ -485,6 +523,7 @@ function tripCardHTML(trip) {
         (left === 0 ? 'Complet' : left + (left > 1 ? ' places restantes' : ' place restante')) + '</span>' +
       (userPos && tripDistanceKm(trip) !== null ? '<span class="pill dist"><svg class="ic"><use href="#i-pin"/></svg>Départ ' + esc(fmtDist(tripDistanceKm(trip))) + '</span>' : '') +
       verifyBadgeHTML(driverVerification(trip)) +
+      ratingPillHTML(trip) +
       arrivalBadgeHTML(trip) +
       (booked ? '<span class="booking-badge"><svg class="ic"><use href="#i-check"/></svg>Réservé : ' + booked.seats + ' place' + (booked.seats > 1 ? 's' : '') + '</span>' : '') +
       (trip.mine ? '<span class="pill"><svg class="ic"><use href="#i-car"/></svg>Mon trajet</span>' : '') +
@@ -493,7 +532,7 @@ function tripCardHTML(trip) {
     '<div class="ticket-perfo" aria-hidden="true"></div>' +
     '<div class="trip-driver">' + avatarHTML(trip.driver) +
       '<div class="driver-info"><div class="driver-name">' + esc(trip.driver) + '</div>' +
-      '<div class="driver-sub">' + esc(trip.car) + '</div></div>' +
+      '<div class="driver-sub">' + esc(vehicleLabel(trip)) + '</div></div>' +
       '<svg class="ic chev"><use href="#i-chev"/></svg>' +
     '</div>' +
   '</button>';
@@ -516,8 +555,20 @@ function upcomingTrips(type) {
   const today = dateFromOffset(0);
   return allTrips().filter(function (t) {
     if (t.server && (t.status !== 'active' || t.date < today)) return false;
+    if (t.driver_key && blockedKeys.indexOf(t.driver_key) !== -1) return false;
     return seatsLeft(t) > 0 && (!type || t.type === type);
   });
+}
+function ratingPillHTML(trip) {
+  if (!trip.rating_count) return '';
+  return '<span class="pill rating"><svg class="ic"><use href="#i-star"/></svg>' +
+    esc(String(trip.rating_avg).replace('.', ',')) + ' (' + trip.rating_count + ' avis)</span>';
+}
+function vehicleLabel(trip) {
+  if (trip.vehicle && (trip.vehicle.brand || trip.vehicle.model || trip.vehicle.color)) {
+    return [trip.vehicle.brand, trip.vehicle.model, trip.vehicle.color].filter(Boolean).join(' ');
+  }
+  return trip.car;
 }
 /* Mes trajets publiés : copie locale + serveur (sans doublon). */
 function publishedTrips() {
@@ -695,13 +746,38 @@ function renderMyTrips() {
       return;
     }
     box.innerHTML = bookings.map(function (b) {
-      const trip = findTrip(b.tripId);
+      let trip = findTrip(b.tripId);
+      if (!trip && b.rideSummary) {
+        const r = b.rideSummary;
+        trip = { id: b.tripId, serverId: r.id, server: true, type: r.type,
+          from: r.from, to: r.to, date: r.date, time: r.time, price: r.price,
+          seats: r.seats, seatsLeftServer: r.seats_left, driver: r.driver,
+          driver_key: r.driver_key || '', rating_avg: null, rating_count: 0,
+          car: r.car || '', phone: r.phone || '', options: [], meeting: r.meeting || '',
+          desc: '', mine: false, verified: false, plate: r.plate || '',
+          trip_status: r.trip_status || 'idle', status: r.status || 'active' };
+      }
       if (!trip) return '';
+      const finished = trip.date < dateFromOffset(0) || trip.trip_status === 'arrived';
+      const canRate = finished && b.serverBookingId &&
+        ratedBookings.indexOf(b.serverBookingId) === -1;
+      const rateHTML = canRate
+        ? '<div class="rate-box" data-rate-box="' + esc(b.serverBookingId) + '">' +
+          '<strong>Noter le conducteur</strong>' +
+          '<div class="rate-stars">' + [1,2,3,4,5].map(function (n) {
+            return '<button type="button" class="rate-star" data-rate-star="' + n +
+              '" data-rate-booking="' + esc(b.serverBookingId) + '" aria-label="' + n + ' étoile(s)">★</button>';
+          }).join('') + '</div>' +
+          '<input type="text" class="rate-comment" maxlength="500" placeholder="Votre avis (facultatif)">' +
+          '<button type="button" class="btn btn-primary btn-small" data-rate-send="' +
+            esc(b.serverBookingId) + '">Envoyer mon avis</button></div>'
+        : (finished && b.serverBookingId
+          ? '<div class="booked-ok"><svg class="ic"><use href="#i-star"/></svg>Merci pour votre avis !</div>' : '');
       const msg = 'Bonjour ' + trip.driver + ' ! Je suis passager Yaaden pour le trajet ' +
         trip.from + ' → ' + trip.to + ' du ' + shortDate(trip.date) + ' à ' + trip.time +
         ' (' + b.seats + ' place' + (b.seats > 1 ? 's' : '') + ').';
       return '<div>' + tripCardHTML(trip) +
-        arrivalStatusHTML(trip) +
+        arrivalStatusHTML(trip) + rateHTML +
         '<div class="my-trip-actions">' +
           (trip.phone
             ? '<a class="btn btn-wa btn-small" href="' + waLink(trip.phone, msg) + '" target="_blank" rel="noopener"><svg class="ic"><use href="#i-wa"/></svg> WhatsApp</a>'
@@ -767,7 +843,7 @@ function renderDetail() {
     verifyLineHTML(v) +
     '<div class="detail-driver">' + avatarHTML(trip.driver) +
       '<div class="driver-info"><div class="driver-name">' + esc(trip.driver) + '</div>' +
-      '<div class="driver-sub">' + esc(trip.car) + '</div></div>' +
+      '<div class="driver-sub">' + esc(vehicleLabel(trip)) + '</div></div>' +
       (trip.phone
         ? '<a class="btn btn-wa btn-small" href="' + waLink(trip.phone, msg) + '" target="_blank" rel="noopener"><svg class="ic"><use href="#i-wa"/></svg> WhatsApp</a>'
         : '<span class="driver-sub" style="max-width:130px;text-align:right">Contact WhatsApp après réservation</span>') +
@@ -781,6 +857,26 @@ function renderDetail() {
     '</div>' +
     '<div class="trip-meta" style="margin:0 0 16px">' + optionPills(trip) + '</div>';
   if (trip.desc) html += '<p class="detail-desc">' + esc(trip.desc) + '</p>';
+  if (trip.rating_count) {
+    html += '<div class="detail-rating"><svg class="ic"><use href="#i-star"/></svg><b>' +
+      esc(String(trip.rating_avg).replace('.', ',')) + ' / 5</b> · ' + trip.rating_count +
+      ' avis de passagers</div><div id="detail-reviews"></div>';
+  }
+  if (!trip.mine && trip.server) {
+    html += '<div class="detail-safety">' +
+      '<button type="button" class="btn btn-outline btn-small" id="detail-report">Signaler</button>' +
+      (trip.driver_key
+        ? '<button type="button" class="btn btn-outline btn-small" id="detail-block">Bloquer le conducteur</button>'
+        : '') +
+      '</div>' +
+      '<div id="report-box" hidden>' +
+      '<label class="field"><span class="field-label">Motif du signalement</span>' +
+      '<input type="text" id="report-reason" maxlength="120" placeholder="Ex. : conduite dangereuse, prix différent…"></label>' +
+      '<label class="field"><span class="field-label">Détails (facultatif)</span>' +
+      '<textarea id="report-details" rows="2" maxlength="1000"></textarea></label>' +
+      '<button type="button" class="btn btn-danger btn-small" id="report-send">Envoyer le signalement</button>' +
+      '</div>';
+  }
   if (trip.mine) {
     html += '<div class="booked-ok"><svg class="ic"><use href="#i-car"/></svg>C\u2019est votre trajet publié.</div>';
   } else if (booked) {
@@ -802,6 +898,17 @@ function renderDetail() {
       '<p class="form-note" style="margin:0"><svg class="ic"><use href="#i-money"/></svg> Aucun paiement en ligne pour le moment : payez en espèces ou via Orange Money, directement au conducteur.</p></div>';
   }
   document.getElementById('detail-body').innerHTML = html;
+  if (trip.rating_count && trip.driver_key) {
+    apiFetch('/ratings?driver_key=' + encodeURIComponent(trip.driver_key))
+      .then(function (res) {
+        const box = document.getElementById('detail-reviews');
+        if (!box || !res.data || !res.data.ok) return;
+        box.innerHTML = (res.data.ratings || []).slice(0, 5).map(function (r) {
+          return '<div class="review"><b>' + esc(r.first_name) + '</b> · ' +
+            '★'.repeat(r.stars) + (r.comment ? '<p>' + esc(r.comment) + '</p>' : '') + '</div>';
+        }).join('');
+      }).catch(function () {});
+  }
 }
 function closeDetail() {
   document.getElementById('detail-sheet').hidden = true;
@@ -923,10 +1030,10 @@ const YAA_KB = [
   { keys:['en ville','conakry','quartier','heures de pointe','pointe','kipe','bambeto','kaloum','cosa','matoto','ratoma'], answer:'Oui, Yaaden couvre aussi Conakry ! Choisissez « En ville · Conakry » dans la recherche pour trouver des places entre quartiers : Kipé, Cosa, Bambéto, Kaloum… C\u2019est idéal aux heures de pointe, de 7h à 9h et de 17h à 19h.' },
   { keys:['entre villes','long trajet','voyage','kindia','labe','kankan','mamou','boke','voyager'], answer:'Pour les longs trajets, choisissez « Entre villes » : Conakry → Kindia, Labé, Kankan, Mamou, Boké et plus. Les conducteurs partent avec des places libres — réservez la vôtre.' },
   { keys:['contacter','joindre','parler au conducteur','numero','telephone conducteur','whatsapp conducteur'], answer:'Pour joindre un conducteur : réservez d\u2019abord votre place, puis le bouton WhatsApp apparaît sur la fiche du trajet et dans « Mes trajets ». Le numéro du conducteur n\u2019est partagé qu\u2019avec ses passagers réservés.' },
-  { keys:['securite','sur','confiance','dangereux','risque','arnaque'], answer:'Regardez le badge « Vérifié » sur la carte du trajet : il veut dire que la pièce d\u2019identité et le permis du conducteur ont été contrôlés par l\u2019équipe Yaaden. Vérifiez aussi sa note, son nombre de trajets et sa plaque, et échangez sur WhatsApp avant le départ. En cas de problème, écrivez à l\u2019équipe Yaaden sur WhatsApp avec le bouton vert ci-dessous.' },
+  { keys:['securite','sur','confiance','dangereux','risque','arnaque'], answer:'Regardez le badge « Vérifié », la note du conducteur et sa plaque, et échangez sur WhatsApp avant le départ. Sur la fiche d’un trajet, vous pouvez aussi signaler un problème à l’équipe Yaaden ou bloquer un conducteur : ses trajets ne s’afficheront plus. En cas de problème, écrivez à l’équipe sur WhatsApp avec le bouton vert ci-dessous.' },
   { keys:['verifi','verifier','identite','piece','permis','badge'], answer:'Pour devenir conducteur vérifié : allez dans « Profil », section « Vérification conducteur », puis envoyez la photo de votre pièce d\u2019identité et un selfie. L\u2019équipe Yaaden contrôle vos documents sous 24 h. Une fois vérifié, vous pouvez publier des trajets : ils affichent le badge « Vérifié », visible par tous. Côté passager, vous pouvez aussi filtrer la recherche sur « Conducteurs vérifiés ».' },
   { keys:['arrive','arrivee','ou est','pres de moi','a cote','geolocalisation','position','pret'], answer:'Touchez « Voitures près de moi » sur l\u2019accueil : Yaaden utilise votre position pour montrer les départs proches de vous. Et quand vous avez réservé, le conducteur signale « J\u2019arrive » puis « Je suis arrivé » : vous le voyez dans « Mes trajets ». Vous pouvez aussi lui écrire sur WhatsApp pour savoir où il en est.' },
-  { keys:['profil','compte','inscrire','inscription','creer un compte','donnees'], answer:'Pas de compte à créer : remplissez simplement votre profil dans l\u2019onglet « Profil » (nom, téléphone WhatsApp, véhicule). Vos trajets publiés et vos réservations sont partagés avec les autres utilisateurs de Yaaden.' },
+  { keys:['profil','compte','inscrire','inscription','creer un compte','donnees'], answer:'Remplissez votre profil dans l’onglet « Profil » (nom, téléphone WhatsApp, véhicule). Vous pouvez aussi vérifier votre numéro par SMS dans la section « Mon compte » : vos réservations vous suivent alors sur un autre téléphone. Ce n’est pas obligatoire pour réserver.' },
   { keys:['gratuit','commission','frais'], answer:'Yaaden est gratuit pour le moment : aucune commission sur vos trajets, le paiement va directement au conducteur.' },
   { keys:['bagage','valise','sac'], answer:'Regardez les options sur la carte du trajet : si « Bagages acceptés » est affiché, le conducteur a de la place pour vos bagages.' },
   { keys:['humain','personne','equipe','assistance','aide','quelquun'], answer:'Bien sûr : touchez le bouton vert « Parler à une personne sur WhatsApp » ci-dessous, l\u2019équipe Yaaden vous répond rapidement.' },
@@ -1024,6 +1131,85 @@ function showScreen(name) {
   window.scrollTo({ top: 0, behavior:'smooth' });
 }
 
+/* ---------- Compte téléphone + OTP (Lot 2) ---------- */
+function renderAccount() {
+  const box = document.getElementById('account-status');
+  const form = document.getElementById('account-form');
+  if (!box || !form) return;
+  if (account && account.phone_verified_at) {
+    form.hidden = true;
+    box.innerHTML = '<div class="verify-status-box ok"><svg class="ic"><use href="#i-check"/></svg>' +
+      '<div><strong>Téléphone vérifié</strong><span>' + esc(account.phone) +
+      ' — vos réservations vous suivent sur vos téléphones.</span></div></div>' +
+      '<button type="button" class="btn btn-outline btn-small" id="acct-logout" style="margin-top:10px">Se déconnecter</button>';
+    const out = document.getElementById('acct-logout');
+    if (out) out.addEventListener('click', async function () {
+      try { await apiFetch('/accounts?action=logout', { method: 'POST' }); } catch (e) {}
+      account = null;
+      saveJSON(LS_ACCOUNT, null);
+      try { localStorage.removeItem(LS_SESSION); } catch (e) {}
+      renderAccount();
+      toast('Vous êtes déconnecté.');
+    });
+  } else {
+    form.hidden = false;
+    box.innerHTML = '';
+    const phoneInput = document.getElementById('acct-phone');
+    if (phoneInput && !phoneInput.value && profile && profile.phone) {
+      phoneInput.value = profile.phone;
+    }
+  }
+}
+async function requestOtp() {
+  const phone = document.getElementById('acct-phone').value.trim();
+  const note = document.getElementById('acct-note');
+  if (!phone) { toast('Indiquez votre numéro de téléphone.'); return; }
+  try {
+    await ensureDevice();
+    const res = await apiFetch('/accounts?action=request-otp', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: phone }) });
+    if (res.status === 503) {
+      note.textContent = 'Vérification par SMS bientôt disponible — vous pouvez continuer à utiliser Yaaden sans compte.';
+      return;
+    }
+    if (!res.data || !res.data.ok) {
+      note.textContent = (res.data && res.data.error) || 'Envoi impossible pour le moment.';
+      return;
+    }
+    document.getElementById('acct-otp-row').hidden = false;
+    note.textContent = 'Code envoyé par SMS — il est valable 10 minutes.';
+    document.getElementById('acct-code').focus();
+  } catch (e) {
+    note.textContent = 'Impossible d’envoyer le code hors ligne — vérifiez votre connexion.';
+  }
+}
+async function verifyOtp() {
+  const phone = document.getElementById('acct-phone').value.trim();
+  const code = document.getElementById('acct-code').value.trim();
+  const note = document.getElementById('acct-note');
+  if (!/^\d{6}$/.test(code)) { toast('Entrez le code à 6 chiffres reçu par SMS.'); return; }
+  try {
+    await ensureDevice();
+    const res = await apiFetch('/accounts?action=verify-otp', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: phone, code: code, device_id: deviceId(),
+        name: profile ? profile.name : '' }) });
+    if (!res.data || !res.data.ok) {
+      note.textContent = (res.data && res.data.error) || 'Code incorrect.';
+      return;
+    }
+    try { localStorage.setItem(LS_SESSION, res.data.session_token); } catch (e) {}
+    account = res.data.account;
+    saveJSON(LS_ACCOUNT, account);
+    renderAccount();
+    toast('Téléphone vérifié — bienvenue !');
+    refreshServer();
+  } catch (e) {
+    note.textContent = 'Vérification impossible hors ligne — vérifiez votre connexion.';
+  }
+}
+
 /* ---------- Profil ---------- */
 function fillProfileForm() {
   const avatar = document.getElementById('profile-avatar');
@@ -1048,8 +1234,25 @@ function renderVerifyStatus() {
     return;
   }
   form.hidden = true;
+  const docLabels = { license: 'permis', registration: 'carte grise', insurance: 'assurance' };
+  let alerts = '';
+  const expired = (serverVerification && serverVerification.documents_expired) || [];
+  const soon = (serverVerification && serverVerification.documents_expiring_soon) || [];
+  if (expired.length) {
+    alerts += '<div class="verify-status-box pending" style="margin-top:10px"><svg class="ic"><use href="#i-clock"/></svg><div><strong>Document expiré : ' +
+      esc(expired.map(function (d) { return docLabels[d] || d; }).join(', ')) +
+      '</strong><span>Publication bloquée jusqu’à renouvellement et nouvelle vérification.</span></div></div>';
+  }
+  soon.forEach(function (d) {
+    alerts += '<div class="verify-status-box pending" style="margin-top:10px"><svg class="ic"><use href="#i-clock"/></svg><div><strong>' +
+      esc(docLabels[d.document] || d.document) + ' : expiration dans ' + d.days + ' jour(s)</strong><span>Pensez à le renouveler.</span></div></div>';
+  });
   if (verification.status === 'verified') {
-    box.innerHTML = '<div class="verify-status-box ok"><svg class="ic"><use href="#i-shield"/></svg><div><strong>Identité vérifiée</strong><span>Vos trajets affichent le badge « Vérifié ». Plaque : ' + esc(verification.plate || '—') + '</span></div></div>';
+    box.innerHTML = '<div class="verify-status-box ok"><svg class="ic"><use href="#i-shield"/></svg><div><strong>Identité vérifiée</strong><span>Vos trajets affichent le badge « Vérifié ». Plaque : ' + esc(verification.plate || '—') + '</span></div></div>' +
+      alerts +
+      '<button type="button" class="btn btn-outline btn-small" id="verify-edit" style="margin-top:10px">Mettre à jour mes documents</button>';
+    const editV = document.getElementById('verify-edit');
+    if (editV) editV.addEventListener('click', function () { form.hidden = false; box.innerHTML = ''; });
   } else {
     box.innerHTML = '<div class="verify-status-box pending"><svg class="ic"><use href="#i-clock"/></svg><div><strong>Demande envoyée — vérification en cours</strong><span>L\u2019équipe Yaaden contrôle vos documents sous 24 h. Plaque : ' + esc(verification.plate || '—') + '</span></div></div>' +
       '<button type="button" class="btn btn-outline btn-small" id="verify-edit" style="margin-top:10px">Modifier ma demande</button>';
@@ -1109,6 +1312,7 @@ function init() {
   renderSearchResults(upcomingTrips(searchType), typeTitle(searchType));
   renderMyTrips();
   fillProfileForm();
+  renderAccount();
   renderVerifyStatus();
   renderPublishNote();
   refreshServer(); /* données partagées, en arrière-plan */
@@ -1191,6 +1395,49 @@ function init() {
     const cancelT = e.target.closest('[data-cancel-trip]');
     if (cancelT) {
       cancelTripById(cancelT.dataset.cancelTrip);
+      return;
+    }
+    const star = e.target.closest('[data-rate-star]');
+    if (star) {
+      const box = star.closest('[data-rate-box]');
+      if (box) {
+        box.dataset.stars = star.dataset.rateStar;
+        box.querySelectorAll('.rate-star').forEach(function (b) {
+          b.classList.toggle('on', Number(b.dataset.rateStar) <= Number(star.dataset.rateStar));
+        });
+      }
+      return;
+    }
+    const rateSend = e.target.closest('[data-rate-send]');
+    if (rateSend) {
+      const box = rateSend.closest('[data-rate-box]');
+      const stars = box ? Number(box.dataset.stars || 0) : 0;
+      if (!stars) { toast('Choisissez une note (étoiles).'); return; }
+      const bookingId = rateSend.dataset.rateSend;
+      const comment = box.querySelector('.rate-comment').value.trim();
+      (async function () {
+        try {
+          await ensureDevice();
+          const res = await apiFetch('/ratings', { method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ booking_id: bookingId, passenger_id: deviceId(),
+              stars: stars, comment: comment }) });
+          if (res.data && res.data.ok) {
+            ratedBookings.push(bookingId);
+            saveJSON(LS_RATED, ratedBookings);
+            renderMyTrips();
+            toast('Merci pour votre avis !');
+            refreshServer();
+          } else if (res.status === 409) {
+            ratedBookings.push(bookingId);
+            saveJSON(LS_RATED, ratedBookings);
+            renderMyTrips();
+            toast('Vous avez déjà noté ce trajet.');
+          } else {
+            toast((res.data && res.data.error) || 'Avis impossible pour le moment.');
+          }
+        } catch (err) { toast('Avis impossible hors ligne.'); }
+      })();
     }
   });
 
@@ -1286,6 +1533,12 @@ function init() {
         await refreshServer();
         return;
       }
+      if (res.status === 403 && res.data && res.data.code === 'document_expired') {
+        showScreen('profile');
+        toast(res.data.error);
+        refreshServer();
+        return;
+      }
       if (res.status === 403) {
         serverVerification = { status: 'none', plate: '' };
         showScreen('profile');
@@ -1331,14 +1584,25 @@ function init() {
     if (!plate) { toast('Indiquez votre plaque d\u2019immatriculation.'); return; }
     if (!idInput._data) { toast('Ajoutez la photo de votre pièce d\u2019identité.'); return; }
     if (!selfieInput._data) { toast('Ajoutez un selfie (photo de vous, face visible).'); return; }
-    verification = { status:'pending', plate: plate, idDoc: idInput._data, selfie: selfieInput._data, at: new Date().toISOString() };
+    const driverFields = {};
+    const fieldMap = { 'verify-license': 'license_number', 'verify-license-expiry': 'license_expiry',
+      'verify-brand': 'vehicle_brand', 'verify-model': 'vehicle_model',
+      'verify-color': 'vehicle_color', 'verify-registration-expiry': 'registration_expiry',
+      'verify-insurance-expiry': 'insurance_expiry' };
+    Object.keys(fieldMap).forEach(function (id) {
+      const el = document.getElementById(id);
+      if (el && el.value.trim()) driverFields[fieldMap[id]] = el.value.trim();
+    });
+    const seatsEl = document.getElementById('verify-seats');
+    if (seatsEl && seatsEl.value) driverFields.vehicle_seats = Number(seatsEl.value);
+    verification = { status:'pending', plate: plate, fields: driverFields, idDoc: idInput._data, selfie: selfieInput._data, at: new Date().toISOString() };
     // La demande part aussi au serveur (visible par l'équipe sur la page admin).
     try {
       await ensureDevice();
       const res = await apiFetch('/verifications', { method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ driver_id: deviceId(), driver_name: profile.name,
-          driver_phone: profile.phone, plate: plate }) });
+        body: JSON.stringify(Object.assign({ driver_id: deviceId(), driver_name: profile.name,
+          driver_phone: profile.phone, plate: plate }, driverFields)) });
       if (res.data && res.data.ok) {
         verification.status = res.data.status;
         serverVerification = { status: res.data.status, plate: plate };
@@ -1360,6 +1624,13 @@ function init() {
       : 'Demande envoyée ! Envoyez vos photos à l\u2019équipe sur WhatsApp.');
   });
 
+  /* Compte téléphone + OTP */
+  document.getElementById('account-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    requestOtp();
+  });
+  document.getElementById('acct-verify').addEventListener('click', verifyOtp);
+
   /* Feuille détail */
   document.getElementById('detail-close').addEventListener('click', closeDetail);
   document.getElementById('sheet-backdrop').addEventListener('click', closeDetail);
@@ -1377,6 +1648,57 @@ function init() {
       const b = myBookingFor(currentDetailId);
       closeDetail();
       if (b) cancelBookingById(b.id);
+      return;
+    }
+    if (e.target.closest('#detail-report')) {
+      const box = document.getElementById('report-box');
+      if (box) box.hidden = !box.hidden;
+      return;
+    }
+    if (e.target.closest('#report-send')) {
+      const trip = findTrip(currentDetailId);
+      const reason = document.getElementById('report-reason').value.trim();
+      if (!reason) { toast('Indiquez le motif du signalement.'); return; }
+      (async function () {
+        try {
+          await ensureDevice();
+          const res = await apiFetch('/reports', { method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ reporter_id: deviceId(),
+              ride_id: trip && trip.serverId ? trip.serverId : undefined,
+              target_name: trip ? trip.driver : '',
+              reason: reason,
+              details: document.getElementById('report-details').value.trim() }) });
+          if (res.data && res.data.ok) {
+            toast('Signalement envoyé à l’équipe Yaaden. Merci.');
+            document.getElementById('report-box').hidden = true;
+          } else {
+            toast((res.data && res.data.error) || 'Signalement impossible pour le moment.');
+          }
+        } catch (err) { toast('Signalement impossible hors ligne.'); }
+      })();
+      return;
+    }
+    if (e.target.closest('#detail-block')) {
+      const trip = findTrip(currentDetailId);
+      if (!trip || !trip.driver_key) return;
+      (async function () {
+        try {
+          await ensureDevice();
+          const res = await apiFetch('/reports?action=block', { method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ device_id: deviceId(), blocked_driver_key: trip.driver_key }) });
+          if (res.data && res.data.ok) {
+            blockedKeys = res.data.blocked || blockedKeys.concat([trip.driver_key]);
+            saveJSON(LS_BLOCKED, blockedKeys);
+            closeDetail();
+            refreshResults();
+            toast('Conducteur bloqué : ses trajets ne s’afficheront plus.');
+          } else {
+            toast((res.data && res.data.error) || 'Blocage impossible pour le moment.');
+          }
+        } catch (err) { toast('Blocage impossible hors ligne.'); }
+      })();
     }
   });
 

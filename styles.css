@@ -732,3 +732,17 @@ img,svg,video{max-width:100%}
 @media (min-width:1400px){
   .app{max-width:1280px;margin:0 auto}
 }
+
+/* Lot 2 : compte, avis, signalement, notation */
+.pill.rating{background:#FFF3C4;color:#7A5A00;border:2px solid #E3C766}
+.detail-rating{display:flex;align-items:center;gap:6px;margin:0 0 10px;font-weight:700}
+.detail-rating .ic{color:#E3A008}
+.review{background:var(--card);border:1.5px solid var(--edge);border-radius:12px;padding:10px 12px;margin:0 0 8px}
+.review p{margin:4px 0 0;color:var(--muted)}
+.detail-safety{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}
+#report-box{margin:0 0 14px}
+.rate-box{background:var(--card);border:1.5px solid var(--edge);border-radius:14px;padding:12px;margin:10px 0}
+.rate-stars{display:flex;gap:4px;margin:8px 0}
+.rate-star{background:none;border:0;font-size:1.7rem;line-height:1;color:#5B7186;cursor:pointer;padding:2px}
+.rate-star.on{color:#E3A008}
+.rate-comment{width:100%;padding:10px;border-radius:10px;border:1.5px solid var(--edge);background:var(--bg);color:var(--text);margin:0 0 10px;font:inherit}
